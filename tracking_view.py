@@ -135,8 +135,12 @@ def expected_vs_actual(bets):
     g = g.merge(cl[['over_under', 'bucket', 'z (by date)']], on=['over_under', 'bucket'], how='left')
     g['roi'] = g.profit / g.staked
     long = g.melt(id_vars=['over_under', 'bucket'], value_vars=['actual', 'model', 'book'], var_name='series', value_name='wins')
+    # every side x bucket cell must exist, or the facet grid shifts a side's bars into the wrong price column
+    grid = pd.MultiIndex.from_product([['Over', 'Under'], BUCKET_LABELS, ['actual', 'model', 'book']],
+                                      names=['over_under', 'bucket', 'series']).to_frame(index=False)
+    long = grid.merge(long.astype({'bucket': str}), how='left', on=['over_under', 'bucket', 'series']).fillna({'wins': 0})
     chart = alt.Chart(long).mark_bar(cornerRadiusEnd=3).encode(
-        x=alt.X('series:N', title=None, axis=None), y=alt.Y('wins:Q', title='Wins'),
+        x=alt.X('series:N', title=None, axis=None, sort=['actual', 'model', 'book']), y=alt.Y('wins:Q', title='Wins'),
         color=alt.Color('series:N', title=None, scale=alt.Scale(domain=['actual', 'model', 'book'], range=['#1b1b1b', POS, '#9aa4b2'])),
         column=alt.Column('bucket:N', title=None, sort=BUCKET_LABELS, header=alt.Header(labelFontSize=10)),
         row=alt.Row('over_under:N', title=None),
