@@ -22,6 +22,9 @@ Goal: **one raw layer, one mapping layer, two SQLite tables.**
 9. **Backfill pulls all four snapshots** (open, morning, midday, close) for the 2026-27 gaps (decided Dec 3).
 10. **Prior seasons (2023-26) stay as dev parquet** until the blend work needs them (decided Dec 3). Only 2026-27 goes into prod.
 11. **De-vig method is decided by the notebook** (`claude/devig-and-weights-notebook.md`): Shin vs power vs additive vs the current `market.py` method. Until then the builders use `market.py`'s method, with the de-vig as a swappable function argument, so a change means a rebuild and no code edits.
+12. **Exchange quotes (Novig, Kalshi) are kept as is** (decided Dec 3, phase 2): no margin cap or filter. Their junk quotes on illiquid lines (e.g. −3233 one-sided, or two-way margins up to ~0.4) cause most of the large non-monotonic jumps in fair P(over) by number (16 jumps > 0.05 on Dec 2 + Oct 21 with them, 2 without).
+13. **First basket / first team basket consensus is rescaled to sum to 1** over the field (the game, or the team) after the per-book field de-vig and the logit-mean consensus (decided Dec 3, phase 2). Books that list part of the field otherwise push the sum to 1.06 per game (median), up to 1.20.
+14. **Points / PRA SD for fitted numbers: this season's regular-season games with minutes before the date, 10+ games** (decided Dec 3, phase 2). Fewer than 10 → no SD, so that player's unquoted numbers aren't fitted.
 
 ## Raw layer
 - Long format: one row per game × snapshot × book × market × player (or team) × side × line.

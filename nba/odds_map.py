@@ -24,7 +24,7 @@ from .constants import _BASE_DIR
 SQL = os.path.join(_BASE_DIR, 'data', 'sql', 'createOddsMapping.sql')
 LIVE_DIR = os.path.join(_BASE_DIR, 'data', 'odds_live')
 MATCH_DAYS = 2
-# nba_api's static list, not the teams table (teams.teamName has typos)
+# nba_api's static list, keyed by nickname (teams.teamName matches it since the Dec 3, 2026 fix)
 TEAM_IDS = {team_key(t['full_name']): str(t['id']) for t in static_teams.get_teams()}
 
 
