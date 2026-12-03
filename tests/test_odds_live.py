@@ -19,6 +19,15 @@ def od(tmp_path, monkeypatch):
     return funcs.odds(configPath=str(cfg))
 
 
+@pytest.fixture(autouse=True)
+def built(monkeypatch):
+    '''Dates passed to the table builders after a pull; never touches a real database.'''
+    from nba import lines
+    dates = []
+    monkeypatch.setattr(lines, 'refresh', lambda d: (dates.append(d), (pd.DataFrame(), pd.DataFrame()))[1])
+    return dates
+
+
 def outcome(side, player, price, line):
     return {'name': side, 'description': player, 'price': price, 'point': line}
 
@@ -83,7 +92,7 @@ def test_best_prices_uses_each_games_latest_snapshot(od):
     assert odf.loc[odf.name == 'Jalen Green', 'as_of'].item() == pd.Timestamp('2026-10-24 09:00')
 
 
-def fake_api(events, odds_by_id, calls):
+def fake_api(events, odds_by_id, calls, bulk=()):
     class R:
         def __init__(self, body):
             self.body, self.ok, self.status_code = body, True, 200
@@ -100,6 +109,8 @@ def fake_api(events, odds_by_id, calls):
         calls.append(url)
         if '/events?' in url:
             return R(events)
+        if '/basketball_nba/odds?' in url:   # bulk game lines: every game on the board
+            return R(list(bulk))
         eid = url.split('/events/')[1].split('/')[0]
         return R(odds_by_id[eid])
     return get
@@ -120,6 +131,45 @@ def test_pull_close_pulls_each_game_once(od, monkeypatch):
     odds_calls = [c for c in calls if '/events/' in c]
     assert len(odds_calls) == 1 and 'player_points_rebounds_assists_alternate' in odds_calls[0]
     assert odds_live.pull_close(od).empty  # already pulled
+
+
+def test_scheduled_pull_adds_game_lines_for_its_games_and_builds_tables(od, monkeypatch, built):
+    now = pd.Timestamp.now(tz='UTC')
+    iso = lambda m: (now + pd.Timedelta(minutes=m)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    events = [{'id': 'soon', 'commence_time': iso(20)}, {'id': 'later', 'commence_time': iso(120)}]
+    odds_by_id = {e['id']: game(e['id'], e['commence_time'], {'fanduel': {'player_threes': [
+        outcome('Over', 'Cam Johnson', 120, 2.5)]}}) for e in events}
+    lines_mk = {'h2h': [{'name': 'Boston Celtics', 'price': -150}, {'name': 'Philadelphia 76ers', 'price': 130}],
+                'spreads': [{'name': 'Boston Celtics', 'price': -110, 'point': -3.5},
+                            {'name': 'Philadelphia 76ers', 'price': -110, 'point': 3.5}],
+                'totals': [{'name': 'Over', 'price': -110, 'point': 224.5}, {'name': 'Under', 'price': -110, 'point': 224.5}]}
+    bulk = [game(e['id'], e['commence_time'], {'draftkings': lines_mk}) for e in events]
+    calls = []
+    monkeypatch.setattr(funcs.requests, 'get', fake_api(events, odds_by_id, calls, bulk))
+    df = odds_live.pull_close(od)
+    gl = df[df.market.isin(['h2h', 'spreads', 'totals'])]
+    assert set(gl.event_id) == {'soon'} and len(gl) == 6          # only the game being closed
+    assert gl.player_name.isna().all() and df.snapshot_ts.nunique() == 1
+    assert len([c for c in calls if '/basketball_nba/odds?' in c]) == 1
+    saved = od.read_snapshots(pull_sequence='close')
+    assert set(saved.market) == {'player_threes', 'h2h', 'spreads', 'totals'}
+    assert built == [df.game_date.iloc[0]]
+
+
+def test_manual_pull_has_no_game_lines_call(od, monkeypatch):
+    events = [{'id': 'g1', 'commence_time': '2099-01-01T00:00:00Z'}]
+    calls = []
+    monkeypatch.setattr(funcs.requests, 'get', fake_api(events, {'g1': game('g1', '2099-01-01T00:00:00Z', {
+        'fanduel': {'player_threes': [outcome('Over', 'Cam Johnson', 120, 2.5)]}})}, calls))
+    od.pull_snapshot('manual')
+    assert not [c for c in calls if '/basketball_nba/odds?' in c]
+
+
+def test_failed_table_build_never_breaks_the_pull(monkeypatch, caplog):
+    from nba import lines
+    monkeypatch.setattr(lines, 'refresh', lambda d: 1 / 0)
+    odds_live.build_tables(pd.DataFrame({'game_date': ['2026-12-03']}))   # logs, doesn't raise
+    assert 'build failed' in caplog.text
 
 
 def test_pull_open_skips_when_today_has_one(od, monkeypatch):

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from itertools import combinations
 
 
-from betting.constants import books, live_markets
+from betting.constants import books, live_markets, game_markets
 from collections import Counter, defaultdict
 logger = logging.getLogger(__name__)
 ET = ZoneInfo('America/New_York')
@@ -32,6 +32,8 @@ class odds():
         self.parlayBudget = 750
         self.unit = self.budget * .01
         self.base_url = 'https://api.the-odds-api.com/v4/sports/{sport}/events/{{}}/odds?apiKey={{}}&regions=us&markets={markets}&dateFormat=iso&oddsFormat=american&bookmakers={books}'
+        self.gameLinesUrl = ('https://api.the-odds-api.com/v4/sports/basketball_nba/odds?apiKey={}&regions=us&markets='
+                             + ','.join(game_markets) + '&dateFormat=iso&oddsFormat=american&bookmakers=' + '%2c'.join(books))
         self.liveDir = os.environ.get('ODDS_LIVE_DIR', os.path.join(os.path.dirname(__file__), '..', 'nba', 'data', 'odds_live'))
         self.parlayDir = os.environ.get('PARLAY_DIR', os.path.join(os.path.dirname(__file__), '..', 'nba', 'data', 'parlays'))
         self.market_vars = {
@@ -112,11 +114,13 @@ class odds():
             df['is_stale'] = (df.snapshot_ts - df.last_update) > pd.Timedelta(minutes=60)
         return df
 
-    def pull_snapshot(self, pull_sequence, select=None):
+    def pull_snapshot(self, pull_sequence, select=None, game_lines=False):
         '''
         Pulls all live markets for today's games (or the games picked by select) and appends them as one parquet file:
         {liveDir}/{season}/{pull_sequence}/{date}_{HHMMSS}.parquet. Files are never overwritten.
-        Inputs: pull label (open/midday/close/manual), optional event filter
+        With game_lines, one bulk call adds h2h / spreads / totals for the same games at the same snapshot_ts
+        (player_name null); a failed game-lines call is logged and the props are still written.
+        Inputs: pull label (open/midday/close/manual), optional event filter, add game lines (scheduled pulls only)
         Output: DataFrame of the rows written (empty if nothing was posted)
         '''
         url = self.build_odds_url(markets=live_markets)
@@ -132,6 +136,14 @@ class odds():
                 continue
             used += int(float(r.headers.get('x-requests-last', 0)))
             l.append(self.parse_event(r.json(), pull_sequence, snapshot_ts))
+        if game_lines and l:
+            ids = {e.get('id') for e in events}
+            r = requests.get(self.gameLinesUrl.format(akey))
+            if r.ok:
+                used += int(float(r.headers.get('x-requests-last', 0)))
+                l += [self.parse_event(g, pull_sequence, snapshot_ts) for g in r.json() if g.get('id') in ids]
+            else:
+                logger.error('{} game-lines pull failed ({}): {}'.format(pull_sequence, r.status_code, r.text[:300]))
         df = pd.concat(l, ignore_index=True) if l else pd.DataFrame()
         if df.empty:
             logger.info('{} pull: no props posted for {} events'.format(pull_sequence, len(events)))

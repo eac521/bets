@@ -19,6 +19,7 @@ edit. Builders are idempotent (delete the date, then insert) and write to NBA_DB
 import os
 import glob
 import sqlite3
+import logging
 import argparse
 import datetime as dt
 
@@ -27,12 +28,14 @@ import pandas as pd
 from scipy.special import expit, logit
 from scipy.stats import norm, poisson
 
-from betting.constants import books
+from betting.constants import books, game_markets
 from betting.market import implied, poisson_mean
+from . import odds_map
 from .NBAodds import ODDS_DIR, EXTRA_DIR, team_key, season_window
 from .odds_map import TEAM_IDS
 from .constants import _BASE_DIR
 
+logger = logging.getLogger(__name__)
 SQL = os.path.join(_BASE_DIR, 'data', 'sql', 'createLines.sql')
 FEATURED_DIR = os.path.join(_BASE_DIR, 'data', 'odds_hist_featured')
 BOOKS = ['fanduel', 'draftkings', 'betmgm', 'espnbet', 'pinnacle', 'williamhill_us', 'fanatics', 'betrivers', 'kalshi', 'novig']
@@ -44,7 +47,7 @@ STAT = {'player_threes': 'threes', 'player_threes_alternate': 'threes',
         'player_points_q1': 'q1_points'}
 FIELD = ['first_basket', 'first_team_basket']   # one-sided "yes" markets, de-vigged across the field
 FIT = ['threes', 'points', 'pra']
-GAME_MARKETS = ['h2h', 'spreads', 'totals']
+GAME_MARKETS = game_markets
 MIN_BOOKS = 3
 EPS = 1e-6
 RAW_COLS = ['event_id', 'game_date', 'commence_time_et', 'home_team', 'away_team', 'pull_sequence', 'snapshot_ts',
@@ -83,7 +86,7 @@ def dispersion(df, keys):
 
 
 def connect():
-    return sqlite3.connect(os.environ.get('NBA_DB_PATH', os.path.join(_BASE_DIR, 'data', 'database', 'nba.db')))
+    return sqlite3.connect(os.environ.get('NBA_DB_PATH', os.path.join(_BASE_DIR, 'data', 'database', 'nba.db')), timeout=30)
 
 
 def create_tables(conn):
@@ -387,6 +390,26 @@ def build_team_lines(date, devig=multiplicative, conn=None, raw=None):
     df = team_frame(load_raw(date) if raw is None else raw, conn, devig)
     write(conn, 'teamLines', date, df)
     return df
+
+
+def refresh(date, conn=None, raw=None):
+    '''
+    After a live pull: maps the date's events and book player names (odds_events, player_alias; unmatched ones are
+    logged), then rebuilds playerLines and teamLines for the date. Output: (playerLines rows, teamLines rows)
+    '''
+    conn = conn or connect()
+    odds_map.create_tables(conn)
+    raw = load_raw(date) if raw is None else raw
+    if raw.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    _, unmatched = odds_map.map_events(conn, raw)
+    if len(unmatched):
+        logger.warning(f'{date}: {len(unmatched)} unmatched events: {unmatched.reason.tolist()}')
+    a = odds_map.alias_players(conn, raw[raw.player_name.notna()][['event_id', 'player_name']])
+    if len(a['unmatched']) or len(a['fuzzy']):
+        logger.warning(f'{date}: unmatched player names {sorted(a["unmatched"].player_name.unique())}, '
+                       f'fuzzy aliases to review {a["fuzzy"].values.tolist()}')
+    return build_player_lines(date, conn=conn, raw=raw), build_team_lines(date, conn=conn, raw=raw)
 
 
 if __name__ == '__main__':

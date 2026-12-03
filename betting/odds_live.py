@@ -1,5 +1,7 @@
 '''
-Scheduled live odds snapshots (threes, points, PRA; main and alternate; 10 books).
+Scheduled live odds snapshots (threes, points, PRA main and alternate, first basket, first team basket, Q1 points;
+plus game lines h2h / spreads / totals on scheduled pulls; 10 books). After every pull, playerLines / teamLines are
+rebuilt for that date (nba/lines.py).
   open    first pull of the day, run by run_pipeline after the morning model run (skipped if today's open exists)
   midday  14:00 ET, same time as the historical backfill's midday pull
   close   checked every 5 minutes; pulls each game once when its tip is 15-25 minutes away
@@ -26,10 +28,28 @@ from betting import funcs
 from betting.funcs import ET
 
 
+def build_tables(df):
+    '''
+    After a pull: maps its games and players (odds_events, player_alias) and rebuilds playerLines / teamLines for
+    each date in it. Never raises: the snapshot file is already written, so a failed build only logs.
+    '''
+    if df is None or df.empty:
+        return
+    try:
+        from nba import lines  # lazy: keeps betting importable without loading the nba package
+        for d in sorted(df.game_date.unique()):
+            p, t = lines.refresh(d)
+            logger.info('{}: playerLines {:,} rows, teamLines {:,} rows'.format(d, len(p), len(t)))
+    except Exception:
+        logger.exception('playerLines / teamLines build failed')
+
+
 def pull_open(od, force=False):
     if not force and not od.read_snapshots(pull_sequence='open').empty:
         return logger.info('Open already pulled today, skipping')
-    return od.pull_snapshot('open')
+    df = od.pull_snapshot('open', game_lines=True)
+    build_tables(df)
+    return df
 
 
 def pull_close(od, lo=15, hi=25):
@@ -39,7 +59,9 @@ def pull_close(od, lo=15, hi=25):
     due = lambda events: [e for e in events
                           if lo < (pd.Timestamp(e['commence_time']) - now).total_seconds() / 60 <= hi
                           and e['id'] not in done]
-    return od.pull_snapshot('close', select=due)
+    df = od.pull_snapshot('close', select=due, game_lines=True)
+    build_tables(df)
+    return df
 
 
 if __name__ == '__main__':
@@ -54,7 +76,7 @@ if __name__ == '__main__':
         elif args.pull == 'midday':
             for attempt in range(4):  # The Odds API has short 502 outages (Oct 31 lost its midday): retry for ~15 minutes
                 try:
-                    od.pull_snapshot('midday')
+                    build_tables(od.pull_snapshot('midday', game_lines=True))
                     break
                 except requests.exceptions.HTTPError:
                     if attempt == 3:

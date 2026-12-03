@@ -117,6 +117,18 @@ def test_ruled_out_player_keeps_his_team_for_first_team_basket(conn):
     assert four.fair_p_open == pytest.approx(1 / 3)   # in his team's field of three at the open, not a field of one
 
 
+def test_refresh_maps_new_events_and_names_then_builds(conn):
+    conn.execute('delete from odds_events')
+    conn.executemany('insert into teamLog values (?, ?, ?, ?)', [(GAME, DATE, SAS, 1), (GAME, DATE, TOR, 0)])
+    conn.execute("insert into players values ('5', 'Player Five')")
+    conn.execute('insert into plyrLogs values (?, ?, ?, ?, NULL, NULL, NULL, NULL)', (GAME, '5', SAS, DATE))
+    raw = rows('18:40:00', 'close', [('fanduel', 'Player Five', s, 1.5, -110) for s in ['Over', 'Under']])
+    p, t = lines.refresh(DATE, conn=conn, raw=raw)
+    assert conn.execute('select game_id from odds_events where event_id = ?', (EVENT,)).fetchone() == (GAME,)
+    assert conn.execute("select player_id from player_alias where player_name = 'Player Five'").fetchone() == ('5',)
+    assert set(p.player_id) == {'5'} and t.empty
+
+
 def test_primary_key_holds_for_first_basket_and_totals(conn):
     fb = rows('18:40:00', 'close', [('fanduel', n, 'Yes', None, p) for n, p in [('Player One', 400), ('Player Two', 500), ('Player Three', 600)]]
               + [('draftkings', n, 'Yes', None, p) for n, p in [('Player One', 400), ('Player Two', 500)]],   # partial field
