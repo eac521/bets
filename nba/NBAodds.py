@@ -208,7 +208,7 @@ class oddsHistory(base):
         os.makedirs(odds_dir, exist_ok=True)
         self.hconn = sqlite3.connect(os.path.join(odds_dir, 'odds_hist.db'), check_same_thread=False)
         self._create_tables()
-        # nba_api's static list, not the teams table: teams.teamName has typos and MIL mislabeled as OKC
+        # nba_api's static list (teams.teamName matches it since the Dec 3, 2026 fix)
         self.team_keys = {team_key(t['full_name']): str(t['id']) for t in static_teams.get_teams()}
 
     @staticmethod

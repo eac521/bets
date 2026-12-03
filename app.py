@@ -20,7 +20,7 @@ from nba.run import data_pull
 
 etl = NBAetl.etl()
 data = NBAdata.data()
-from betting import funcs
+from betting import funcs, odds_live
 from betting.constants import books as BOOK_META
 import player_view
 import tracking_view
@@ -171,6 +171,8 @@ def data_complete(date):
 if not test_mode and st.sidebar.button('Refresh Lines'):
     with st.spinner('Pulling lines...'):
         snap = od.pull_snapshot('manual')
+    with st.spinner('Updating playerLines...'):
+        odds_live.build_tables(snap)
     create_todays_bets.clear()
     st.sidebar.success('Pulled {} games'.format(snap.event_id.nunique() if not snap.empty else 0))
     with st.spinner('Pulling injury report...'):
