@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 
+import jpype.config
 import pandas as pd
 import streamlit as st
 
@@ -64,6 +65,7 @@ def season_of(date):
 def pull(date):
     '''Newest report published by now (saved by injury_reports if it isn't on disk yet). Output: (report_ts or None, state)'''
     ensure_java()
+    jpype.config.destroy_jvm = False  # tabula's JVM starts on a Streamlit script thread; destroying it at exit waits on that dead thread forever
     return ir.resolve(season_of(date), dt.datetime.now(), {}, pause=(0, 0))
 
 
