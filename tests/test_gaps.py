@@ -75,3 +75,27 @@ def test_tracking_insert_matches_table(monkeypatch):
     assert len(out.columns) == 39
     assert rows == [('1', '2026-10-31', 4, 0, 4, 4), ('2', '2026-10-31', 2, 0, 2, 2)]
     assert e.find_tracking_gaps('2026-10-28', '2026-10-31') == ['2026-10-28', '2026-10-29']  # box scores but no tracking
+
+
+def test_get_schedule_sets_season(monkeypatch):
+    import pandas as pd
+    from nba import NBAetl as mod
+
+    class FakeSchedule:
+        def __init__(self, **kw):
+            pass
+
+        def get_data_frames(self):
+            return [pd.DataFrame({
+                'gameDate': ['2026-12-05', '2026-12-05'],
+                'gameId': ['0022600301', '0062600001'],  # regular season + Cup knockout slot
+                'homeTeam_teamId': [1610612738, 0],
+                'awayTeam_teamId': [1610612747, 0],
+                'gameDateTimeEst': ['2026-12-05T19:30:00Z', '2026-12-05T20:00:00Z'],
+            })]
+
+    monkeypatch.setattr(mod, 'ScheduleLeagueV2', FakeSchedule)
+    df = make_etl().get_schedule('2026-27')
+    assert len(df) == 2
+    assert df.season.notna().all()
+    assert (df.season == '2026-27').all()

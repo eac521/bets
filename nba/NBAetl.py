@@ -333,6 +333,7 @@ class etl(base):
 		df = pd.concat([h, a], ignore_index=True)
 		df['team_id'] = df.team_id.astype(int).astype(str)
 		df['tip_et'] = pd.to_datetime(df.tip_et.astype(str).str.rstrip('Z'))  # ET wall-clock time; the API labels it Z
+		df['season'] = season
 		return df
 
 	def get_opp_shot_spot(self, game_dates):
