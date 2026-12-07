@@ -86,8 +86,9 @@ def predictions(player_id, start, end):
 
 @st.cache_data(ttl=300)
 def lines_today(player_id, date):
-    q = '''SELECT over_under, number, FanDuel, DraftKings, theScore_Bet FROM lines
-           WHERE player_id = ? AND date = ? ORDER BY number, over_under'''
+    q = '''SELECT CASE side WHEN 'over' THEN 'Over' ELSE 'Under' END AS over_under, number,
+                  fanduel AS FanDuel, draftkings AS DraftKings, espnbet AS theScore_Bet FROM playerLines
+           WHERE player_id = ? AND game_date = ? AND stat = 'threes' AND status = 'ok' ORDER BY number, over_under'''
     return pd.read_sql(q, db.conn, params=[str(player_id), date])
 
 

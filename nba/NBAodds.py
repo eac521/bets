@@ -625,25 +625,6 @@ class oddsHistory(base):
         markets = self._query('''select market, count(distinct book) as books from read_parquet('{}') group by 1'''.format(g))
         return {'by_pull': by_pull, 'books': books, 'markets': markets, 'estimate': self.estimate(season)}
 
-    def compare_live_lines(self, season):
-        '''
-        Agreement between historical snapshots and the live lines table (threes, same player/date/side/line/book),
-        by pull_sequence. Live lines keep the last pull of the day, so the best-agreeing pull shows when that was.
-        '''
-        hist = self._query('''select cast(game_date as varchar) as date, player_name, side as over_under, line as number,
-                              book, price, pull_sequence from read_parquet('{}')
-                              where market in ('player_threes', 'player_threes_alternate')
-                              and book in ('fanduel', 'draftkings', 'espnbet')'''.format(self._odds_glob(season)))
-        alias = pd.read_sql('select player_name, player_id from player_alias', self.hconn)
-        hist = hist.merge(alias, on='player_name')
-        live = pd.read_sql('''select player_id, date, over_under, number, FanDuel as fanduel, DraftKings as draftkings,
-                              theScore_Bet as espnbet from lines where date between ? and ?''',
-                           self.conn, params=season_window(season))
-        live = live.melt(id_vars=['player_id', 'date', 'over_under', 'number'], var_name='book', value_name='live_price').dropna()
-        m = hist.merge(live, on=['player_id', 'date', 'over_under', 'number', 'book'])
-        m['match'] = m.price == m.live_price
-        return m.groupby(['pull_sequence', 'book']).agg(n=('match', 'size'), share_equal=('match', 'mean')).reset_index()
-
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description='Historical odds backfill (The Odds API)')

@@ -108,17 +108,16 @@ def create_todays_bets(MODEL_NAME,date=None,value=0,test=False,bankroll=1000):
     wide = get_preds(MODEL_NAME,date,pivot=True)
     preds = od.oddsTable(wide)
     if test:
-        odf = pd.read_sql('''SELECT name, over_under,number,FanDuel,DraftKings,theScore_Bet   
-        FROM lines l
+        odf = pd.read_sql('''SELECT name, CASE side WHEN 'over' THEN 'Over' ELSE 'Under' END AS over_under, number,
+                                    fanduel AS FanDuel, draftkings AS DraftKings, espnbet AS theScore_Bet
+        FROM playerLines
         LEFT JOIN players USING (player_id)
-        WHERE date = '{}' '''.format(date), etl.conn)
+        WHERE game_date = ? AND stat = 'threes' AND status = 'ok' ''', etl.conn, params=[date])
     else:
         odf = od.latest_odds(MODEL_NAME, date)
         if odf.empty:
             return pd.DataFrame()
     df = od.bet_table(preds, odf)
-    if not test:
-        etl.insert_data(df.assign(date=date, market=MODEL_NAME).reindex(columns=[c[1] for c in etl.conn.execute('pragma table_info(lines)')]), 'lines', sort=True)  # a book with no posted lines still gets its column
     amts = [col for col in df.columns if re.search('Amount$', col) != None]
     final = df[(df[amts]>value).any(axis=1)]
     return final
