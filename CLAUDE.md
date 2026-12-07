@@ -42,7 +42,13 @@ This system makes real-money decisions every day. When unsure, stop and ask.
   cd ~/code/bets && git pull && git merge --no-ff dev && make test
   git push origin main dev
   ```
-- After a release: `app.py`-only changes take effect on page refresh; anything else needs a Streamlit restart (`lsof -ti tcp:8501 | xargs kill`; the boot job restarts it).
+- After a release: `app.py`-only changes take effect on page refresh; anything else needs a Streamlit restart. The app runs under the launchd daemon `com.bets.streamlit` (KeepAlive, port 8501, `~/code/bets`), which only restarts it once the process exits, and Streamlit can hang on shutdown (Nov 29 and Dec 3, 2026). So stop the daemon's own pid, force it if it's still alive, and wait for the health check:
+  ```
+  pid=$(launchctl print system/com.bets.streamlit | awk '$1=="pid" {print $3; exit}')
+  kill $pid; sleep 5; kill -0 $pid 2>/dev/null && kill -9 $pid
+  until curl -sf -o /dev/null http://localhost:8501/_stcore/health; do sleep 2; done; echo "Streamlit up"
+  ```
+- Never start the app by hand (`streamlit run` / `conda run ... streamlit`): a manual copy on 8501 fights the daemon.
 - If `git log --oneline dev..main` lists anything, `git merge main` in `bets-dev` before new work.
 
 ## Code style
