@@ -28,9 +28,8 @@ CREATE TABLE IF NOT EXISTS playerLines (
     snapshot_ts      TEXT,
     is_final         INTEGER,
     updated_at       TEXT,
-    PRIMARY KEY (game_id, player_id, stat, number, side)
-);
-CREATE INDEX IF NOT EXISTS idx_playerLines_date ON playerLines (game_date);
+    PRIMARY KEY (game_date, player_id, stat, number, side)   -- a player has one game per date, so game_id isn't needed
+) WITHOUT ROWID;   -- rows stored by the PK (date first): no rowid, no separate PK or date index (Dec 7)
 CREATE INDEX IF NOT EXISTS idx_playerLines_player ON playerLines (player_id, stat);
 
 -- h2h: team_id = the team, number 0, side win; spreads: number = that team's spread, side cover;

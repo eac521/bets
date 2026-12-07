@@ -19,7 +19,8 @@ def conn():
     c.executescript('''CREATE TABLE teamLog (game_id TEXT, game_date TEXT, team_id TEXT, home INT);
                        CREATE TABLE plyrLogs (game_id TEXT, player_id TEXT, team_id TEXT, game_date TEXT, min REAL,
                                               pts INT, reb INT, ast INT);
-                       CREATE TABLE players (player_id TEXT, name TEXT);''')
+                       CREATE TABLE players (player_id TEXT, name TEXT);
+                       CREATE TABLE rosters (teamId TEXT, seasonYear TEXT, playerId TEXT, startDate TEXT, endDate TEXT);''')
     odds_map.create_tables(c)
     c.execute("insert into odds_events values (?, ?, ?, ?, ?, ?, 'same_date', 'x')", (EVENT, GAME, DATE, TIP, SAS, TOR))
     for pid, name, team in [('1', 'Player One', SAS), ('2', 'Player Two', TOR), ('3', 'Player Three', SAS)]:
@@ -82,7 +83,7 @@ def test_two_way_and_one_sided_devig(conn):
     alt = get(df, number=2.5, side='over')
     assert alt.fair_p_last == pytest.approx(implied(np.array([250.0]))[0] / (io + iu))   # implied / (1 + margin)
     assert alt.fair_source_last == 'quoted' and alt.fanduel == 250
-    assert get(df, number=2.5, side='under').fair_p_last == pytest.approx(1 - alt.fair_p_last)
+    assert df[(df.number == 2.5) & (df.side == 'under')].empty   # no book quoted the under: no row (it's 1 - over)
 
 
 def test_dispersion_needs_three_books(conn):
@@ -135,7 +136,7 @@ def test_primary_key_holds_for_first_basket_and_totals(conn):
               market='player_first_basket')
     df = lines.build_player_lines(DATE, conn=conn, raw=fb)
     lines.build_player_lines(DATE, conn=conn, raw=fb)   # rerun: delete-then-insert, no duplicates
-    assert conn.execute('select count(*) from playerLines').fetchone()[0] == 6 == len(df)
+    assert conn.execute('select count(*) from playerLines').fetchone()[0] == 3 == len(df)   # yes only: no book quotes "no"
     yes = df[df.side == 'yes']
     assert set(df.number) == {0} and yes.fair_p_last.sum() == pytest.approx(1)   # consensus rescaled over the field
 
@@ -152,3 +153,20 @@ def test_primary_key_holds_for_first_basket_and_totals(conn):
     assert win.sum() == pytest.approx(1)
     v = pd.read_sql('select * from v_team_game_lines order by team_id', conn)
     assert v.spread.tolist() == [-5.5, 5.5] and v.total.tolist() == [224.5, 224.5]
+
+
+def test_quote_filed_under_another_game_is_dropped(conn):
+    conn.execute("insert into player_alias values ('Player Four', '4', 'exact', 'x')")
+    conn.execute("insert into plyrLogs values ('0022600340', '4', '1610612741', ?, NULL, NULL, NULL, NULL)", (DATE,))   # plays in another game
+    quote = lambda name: [('fanduel', name, 'Over', 1.5, -110), ('fanduel', name, 'Under', 1.5, -110)]
+    df = lines.build_player_lines(DATE, conn=conn, raw=rows('18:40:00', 'close', quote('Player One') + quote('Player Four')))
+    assert set(df.player_id) == {'1'}
+
+
+def test_offseason_move_takes_the_rosters_team(conn):
+    # Player Five last played for another team, hasn't played yet for SAS, and is on SAS's roster from the season start
+    conn.execute("insert into player_alias values ('Player Five', '5', 'exact', 'x')")
+    conn.execute("insert into plyrLogs values ('0022500900', '5', '1610612741', '2026-04-10', 20, NULL, NULL, NULL)")
+    conn.execute("insert into rosters values (?, '2026-27', '5', '2026-10-20', NULL)", (SAS,))
+    df = lines.build_player_lines(DATE, conn=conn, raw=rows('18:40:00', 'close', [('fanduel', 'Player Five', 'Over', 1.5, -110)]))
+    assert set(df.team_id) == {SAS}
