@@ -27,6 +27,10 @@ Goal: **one raw layer, one mapping layer, two SQLite tables.**
 14. **Points / PRA SD for fitted numbers: this season's regular-season games with minutes before the date, 10+ games** (decided Dec 3, phase 2). Fewer than 10 → no SD, so that player's unquoted numbers aren't fitted.
 15. **Live snapshots stand in for the historical ones** (decided Dec 3, phase 4; answers Open question 1): live `open` (05:30) counts as `open` and live `close` (T−15 to 25) as `close`. The props backfill pulls only what live lacks; historical first-posted opens aren't pulled from Oct 28 on (about 37k credits). So `fair_p_open` is the 05:30 quote from Oct 28 on and the first-posted quote for Oct 20–27.
 16. **Game-lines backfill: morning, midday and close** for Oct 28 → Dec 2, plus close for Oct 20–27 (decided Dec 3, phase 4). Live never pulled game lines before Dec 3, so a backfilled game's `teamLines` open is the 10:00 quote.
+17. **`playerLines` is a `WITHOUT ROWID` table keyed by (`game_date`, `player_id`, `stat`, `number`, `side`)** (decided Dec 7): a player has one game per date, so `game_id` is a plain column. Rows are stored by the PK in date order, so there's no hidden rowid, no separate PK index and no date index.
+18. **No row for a side no book quoted** (decided Dec 7; replaces "both sides for each number"): alternates are posted Over-only, so the Under rows carried no price, only 1 − the Over's fair p, which a query derives. They were 22% of the table; first basket "No" rows go the same way. A side quoted at the open but not the last snapshot (line move, void) keeps its row.
+19. **Quotes filed under a game the player isn't in are dropped and logged** (decided Dec 7). The Odds API sometimes lists a player under another game that night (2023-11-17 and 2023-11-21 FanDuel, 2024-01-21 BetMGM); the raw parquet stays as is. A player with no box score for the game takes his `rosters` team on the date, else his latest `plyrLogs` team, so offseason moves (Kris Murray to MEM, Tobias Harris to SAS) aren't mistaken for misfiled quotes.
+20. **The database holds the current season only** (decided Dec 7; confirms decision 10). Prior seasons stay as the raw `odds_hist` parquet and are built on demand, not stored in `nba.db`.
 
 ## Raw layer
 - Long format: one row per game × snapshot × book × market × player (or team) × side × line.
@@ -44,7 +48,7 @@ Goal: **one raw layer, one mapping layer, two SQLite tables.**
 - Match against that game's roster (existing `--alias` logic). Coverage bar: 98%.
 
 ## `playerLines`
-**Grain:** one row per `game_id` × `player_id` × `stat` × `number` × `side`, for every number any book quoted (main or alt), with **both sides** for each number.
+**Grain:** one row per `game_date` × `player_id` × `stat` × `number` × `side`, for every number and side any book quoted (main or alt) at the open or last snapshot. A side no book quoted has no row; its fair p is 1 − the other side's (decision 18).
 
 **Freshness:** rows are rebuilt after every pull from the latest snapshot, so the app sees current prices during the day. `is_final` flips to 1 once the close snapshot (tip − 20 min) is loaded. Analysis and CLV use `is_final = 1` only.
 
@@ -70,7 +74,7 @@ Goal: **one raw layer, one mapping layer, two SQLite tables.**
 | `mean_cv` | REAL | CV of the books' implied means (a ratio scale, so CV is valid here) |
 | `snapshot_ts`, `is_final`, `updated_at` | | |
 
-**PK:** (`game_id`, `player_id`, `stat`, `number`, `side`). First basket uses `number = 0`, because SQLite treats NULLs as distinct in a PK.
+**PK:** (`game_date`, `player_id`, `stat`, `number`, `side`), `WITHOUT ROWID` (decision 17). First basket uses `number = 0`, because SQLite treats NULLs as distinct in a PK.
 
 ### Fair probability, per book per snapshot
 1. **Two-way quote at the number:** de-vig the pair (method per decision 11).
@@ -79,7 +83,7 @@ Goal: **one raw layer, one mapping layer, two SQLite tables.**
    - Threes: Poisson λ from the main line (`market.py`). Fit to the full alt ladder later.
    - Points / PRA: normal, mean from the main line, SD from the player's history strictly before the game date.
    - First basket / Q1: quoted only, no fitting.
-4. **Under** = 1 − over.
+4. **Under** = 1 − over (stored only where a book quoted the under).
 
 **Consensus:** the mean of logit(fair p) across books that quoted the number at that snapshot. If none did (for example, the open quoted 2.5 and the row is 1.5), use the books' fitted values and set `fair_source = fitted`.
 
@@ -118,7 +122,7 @@ Columns: the same 10 book columns, `n_books`, `is_main`, `fair_p_open`, `fair_p_
 2. **Builders.** `build_player_lines(date, devig=...)` and `build_team_lines(date, devig=...)`: idempotent (delete that date, then insert). Unit tests for: a line move with fitted fair p, a void (player ruled out), a two-way vs one-sided de-vig, fewer than 3 books → null dispersion, and the PK holding for first basket and totals.
 3. **Live pull.** New markets and game lines; builders run after each pull. Check one full day: row counts by stat and book.
 4. **Backfill.** Estimate → EAC approves → run → build tables for every 2026-27 date. Check: games per date match `teamLog`. **Done Dec 7:** all 2026-27 dates match `teamLog` in prod for `playerLines` and `teamLines` (games, `h2h`, `is_final`). Three game-lines closes (0022600001, 0022600056, 0022600165) had come back empty because the API's tip had drifted 5–10 min from the manifest's and the close call asked for the exact tip; the close call now asks for tip ± 30 min and keeps the task's own games. Re-pulled Dec 7 (90 credits, on the paid key because the historical key was deactivated; future historical pulls get their own key).
-5. **App moves to the new tables.** `create_todays_bets`, Player tab, Tracking CLV (which reads `odds_live` close snapshots today, not `lines`), and `NBAodds.compare_live_lines`. Archive `lines` (all of it, 2024-12-15 on) to `nba/data/archive/`, verify for a few days, then drop it. Note: the `date` → `game_date` rename touches `lines`. That part is now moot; it's still needed for `bets` and `predictions`. Phase 0 found no uncommitted rename on `dev` (`~/nba_copy.db` still has `date`), and `nba/eda.py` `_date_col` accepts either name, which should go once the rename lands.
+5. **App moves to the new tables.** `create_todays_bets`, Player tab, Tracking CLV (which reads `odds_live` close snapshots today, not `lines`), and `NBAodds.compare_live_lines`. Archive `lines` (all of it, 2024-12-15 on) to `nba/data/archive/`, verify for a few days, then drop it. Note: the `date` → `game_date` rename touches `lines`. That part is now moot; it's still needed for `bets` and `predictions`. Phase 0 found no uncommitted rename on `dev` (`~/nba_copy.db` still has `date`), and `nba/eda.py` `_date_col` accepts either name, which should go once the rename lands. **Part 1 done Dec 7:** `create_todays_bets`, test mode and the Player tab read `playerLines`; `compare_live_lines` removed; `lines` archived to `nba/data/archive/lines_2024-12-15_2026-12-07.parquet` (274,316 rows) and dropped from prod. Left: Tracking CLV.
 
 ## Open questions (from phase 0, Dec 3)
 1. **Snapshot mapping, live ↔ historical.** Does live `open` (05:30) count as historical `open` (first posted), `morning` (10:00), or neither? Same for live `close` (T−15 to 25) vs historical `close` (T−20). This sets which backfill combinations are "missing" and what `fair_p_open` means.

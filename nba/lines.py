@@ -199,16 +199,35 @@ def player_frame(raw, conn, date, devig=multiplicative, sd_min_games=10, now=Non
     gids = list(games.index)
     roster = pd.read_sql(f'''select distinct game_id, player_id, team_id from plyrLogs
                              where game_id in ({','.join('?' * len(gids))})''', conn, params=gids)
-    # players ruled out before the game have no plyrLogs row for it: use their latest team before the date
+    # players with no plyrLogs row for this game (ruled out, or quoted under another game): their rosters team on the date,
+    # else their latest plyrLogs team up to the date (rosters covers offseason moves before a player's first new-team game)
     miss = q[['game_id', 'player_id']].drop_duplicates().merge(roster, how='left')
     miss = miss[miss.team_id.isna()].drop(columns='team_id')
     if len(miss):
         ids = miss.player_id.unique().tolist()
-        last = pd.read_sql(f'''select player_id, team_id from plyrLogs l where game_date < ? and player_id in ({','.join('?' * len(ids))})
-                               and game_date = (select max(game_date) from plyrLogs x where x.player_id = l.player_id and x.game_date < ?)''',
+        marks = ','.join('?' * len(ids))
+        on_roster = pd.read_sql(f'''select playerId as player_id, teamId as team_id from rosters where startDate <= ?
+                                    and (endDate is null or endDate >= ?) and playerId in ({marks})''',
+                                conn, params=[date, date] + ids).drop_duplicates('player_id')
+        last = pd.read_sql(f'''select player_id, team_id from plyrLogs l where game_date <= ? and player_id in ({marks})
+                               and game_date = (select max(game_date) from plyrLogs x where x.player_id = l.player_id and x.game_date <= ?)''',
                            conn, params=[date] + ids + [date]).drop_duplicates('player_id')
+        last = pd.concat([on_roster, last[~last.player_id.isin(on_roster.player_id)]], ignore_index=True)
         roster = pd.concat([roster, miss.merge(last, on='player_id')], ignore_index=True)
     q = q.merge(roster, on=['game_id', 'player_id'], how='left')
+    # the Odds API sometimes files a player's quotes under another game that night (2023-11-17, 2023-11-21, 2024-01-21):
+    # drop quotes for a player whose team isn't in the game, and log them (decided Dec 7)
+    teams = pd.read_sql(f'''select distinct game_id, home_team_id, away_team_id from odds_events
+                            where game_id in ({','.join('?' * len(gids))})''', conn, params=gids)
+    teams = pd.concat([teams[['game_id', 'home_team_id']].set_axis(['game_id', 'tid'], axis=1),
+                       teams[['game_id', 'away_team_id']].set_axis(['game_id', 'tid'], axis=1)]).assign(in_game=1)
+    q = q.merge(teams, left_on=['game_id', 'team_id'], right_on=['game_id', 'tid'], how='left').drop(columns='tid')
+    wrong = q.team_id.notna() & q.in_game.isna()
+    if wrong.any():
+        bad = q[wrong].groupby(['game_id', 'player_name', 'team_id']).agg(books=('book', lambda s: sorted(set(s))),
+                                                                         markets=('market', lambda s: sorted(set(s))), rows=('book', 'size'))
+        logger.warning(f'{date}: dropped {int(wrong.sum())} quotes filed under a game the player is not in: {bad.reset_index().values.tolist()}')
+    q = q[~wrong].drop(columns='in_game')
     q['stat'] = q.market.map(STAT)
     q['alt'] = q.market.str.endswith('_alternate')
     q['side'] = q.side.str.lower()
@@ -275,10 +294,8 @@ def player_frame(raw, conn, date, devig=multiplicative, sd_min_games=10, now=Non
             .merge(c[c.snap == 'last'].drop(columns=['snap', 'q', 'f']).rename(columns={'p': 'p_last', 'src': 'fair_source_last'}),
                    on=PK + ['number'], how='outer'))
 
-    # ---- row grid: every number quoted at the open or last snapshot, both sides
-    grid = q[PK + ['number']].drop_duplicates()
-    grid = grid.merge(pd.DataFrame({'stat': ['threes', 'points', 'pra', 'q1_points', 'first_basket', 'first_team_basket'] * 2,
-                                    'side': ['over'] * 4 + ['yes'] * 2 + ['under'] * 4 + ['no'] * 2}), on='stat')
+    # ---- row grid: every number and side some book quoted at the open or last snapshot (an unquoted side is 1 - the other)
+    grid = q[PK + ['number', 'side']].drop_duplicates()
     prices = (q[q.snap == 'last'].groupby(PK + ['number', 'side', 'book']).price.max().unstack('book')
               .reindex(columns=BOOKS).reset_index())
     out = grid.merge(prices, on=PK + ['number', 'side'], how='left').merge(fair, on=PK + ['number'], how='left')
