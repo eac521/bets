@@ -1,9 +1,9 @@
 '''
-Historical game lines (spreads, totals) from The Odds API, for the zero-threes diagnostics.
+Historical game lines (moneyline, spreads, totals) from The Odds API, for the zero-threes diagnostics and teamLines.
 
 Uses the bulk historical endpoint (/v4/historical/sports/basketball_nba/odds): one call returns every NBA game
-on the slate at that timestamp. Cost = 10 credits x markets x regions, so spreads + totals across the same 10
-books as the props backfill = 20 credits per call, regardless of how many games are on the slate.
+on the slate at that timestamp. Cost = 10 credits x markets x regions, so h2h + spreads + totals across the same 10
+books as the props backfill = 30 credits per call, regardless of how many games are on the slate.
 
 Snapshots per game date (ET, same times as the props backfill):
     morning  10:00
@@ -61,7 +61,7 @@ except ImportError:
 URL = 'https://api.the-odds-api.com/v4/historical/sports/basketball_nba/odds'
 HIST_DB = 'nba/data/odds_hist/odds_hist.db'
 OUT_DIR = 'nba/data/odds_hist_featured'
-MARKETS = ['spreads', 'totals']
+MARKETS = ['h2h', 'spreads', 'totals']   # h2h added Dec 3, 2026 (teamLines); earlier files have spreads and totals only
 PULL_TIMES = {'morning': (10, 0), 'midday': (14, 0)}
 CLOSE_MIN_BEFORE_TIP = 20
 STALE_MIN = 60
@@ -206,7 +206,7 @@ class FeaturedHistory:
         target = to_utc(task.target_et)
         if task.pull_sequence == 'close':
             tip = to_utc(task.tip_et)
-            frm, to = tip, tip
+            frm, to = tip - pd.Timedelta(minutes=30), tip + pd.Timedelta(minutes=30)   # the API's tip can drift from the manifest's (Dec 3: 15:00 -> 15:10)
         else:
             frm = target                                                   # only games not yet tipped
             to = to_utc(pd.Timestamp(task.game_date) + pd.Timedelta(hours=30))   # through 6am ET next day
@@ -236,6 +236,8 @@ class FeaturedHistory:
             log.info('%s %s: %s events not in the regular-season manifest, dropped', task.game_date,
                      task.pull_sequence, dropped)
         df = df[df.game_date == task.game_date]
+        if task.pull_sequence == 'close':
+            df = df[df.commence_time_et == pd.Timestamp(task.tip_et)]    # only this task's games, not its neighbours'
         df['pull_sequence'] = task.pull_sequence
         df['target_ts'] = pd.Timestamp(task.target_et)
         df['snapshot_ts'] = snap
