@@ -38,6 +38,8 @@ class data(base):
 		Give a data frame with the game_date, game_id, team_id and home, then this will update the schedule to change the game for those teams
 		'''
         adds['team_id'] = adds.team_id.astype(str)
+        start = pd.to_datetime(adds.game_date).dt.year - (pd.to_datetime(adds.game_date).dt.month < 10)
+        adds['season'] = start.astype(str) + '-' + (start + 1).astype(str).str[-2:]
         tcols = pd.read_sql('select * from teamLog limit 1', self.conn).columns
         # adds = season[(~season.game_id.isin(gids.GAME_ID)) & (season.game_date<=today)]
         for col in tcols:
