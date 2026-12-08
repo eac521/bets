@@ -16,7 +16,6 @@ from betting.constants import BOOK_COLORS, OTHER_BOOK_COLOR, STOPLIGHT
 from betting.funcs import odds
 
 db = NBAbase.base()
-od = odds()
 BUCKETS = [1, 1 + 100 / 150, 2.0, 2.4, 3.0, 4.0, 1000]  # decimal odds edges
 BUCKET_LABELS = ['< -150', '-150 to -100', '+100 to +140', '+140 to +200', '+200 to +300', '+300+']
 POS = '#2a78d6'
@@ -50,23 +49,32 @@ def adjustments(user, since):
 
 @st.cache_data(ttl=600)
 def closing_fair(dates):
-    '''De-vigged closing P(over) for every threes line: per book, and the market consensus (mean across books).'''
-    frames = []
-    for d in dates:
-        s = od.read_snapshots(d, pull_sequence='close')
-        if not s.empty:
-            frames.append(s[s.market.isin(['player_threes', 'player_threes_alternate'])])
-    if not frames:
+    '''
+    De-vigged closing P(over) for every threes number, from playerLines (final rows only): per book, and the market
+    consensus (playerLines fair_p_last). A book's one-sided number uses its margin on the main number.
+    Output: (own: game_date, book, player_id, line, close_p_over; consensus: game_date, player_id, line, close_p_over)
+    '''
+    pl = pd.read_sql(f'''SELECT * FROM playerLines WHERE stat = 'threes' AND status = 'ok' AND is_final = 1
+                         AND game_date IN ({','.join('?' * len(dates))})''', db.conn, params=list(dates))
+    if pl.empty:
         return pd.DataFrame(), pd.DataFrame()
-    snap = pd.concat(frames, ignore_index=True)
-    snap = snap[snap.snapshot_ts == snap.groupby(['event_id', 'book']).snapshot_ts.transform('max')]
-    fair = mk.fair_p_over(mk.two_way(snap))
-    fair['nkey'] = fair.player_name.map(mk.norm_name)
-    fair['book'] = fair.book.map(mk.BOOK_COL)
-    fair = fair.rename(columns={'p_over': 'close_p_over'})
-    own = fair[['game_date', 'book', 'nkey', 'line', 'close_p_over']]
-    consensus = fair.groupby(['game_date', 'nkey', 'line']).close_p_over.mean().reset_index()
-    return own, consensus
+    pk = ['game_date', 'player_id', 'number']
+    o, u = pl[pl.side == 'over'].set_index(pk), pl[pl.side == 'under'].set_index(pk)   # an unquoted side has no row
+    consensus = o.fair_p_last.combine_first(1 - u.fair_p_last).rename('close_p_over').reset_index()
+    main = pl[(pl.is_main == 1) & (pl.side == 'over')][pk]
+    own = []
+    for bk in [b for b in mk.BOOK_COL if b in pl.columns]:
+        w = pd.concat([o[bk].rename('over'), u[bk].rename('under')], axis=1).astype(float).reset_index()
+        io, iu = mk.implied(w.over), mk.implied(w.under)
+        w['margin'] = io + iu - 1
+        mm = w.merge(main, on=pk).dropna(subset=['margin']).groupby(['game_date', 'player_id']).margin.first().rename('mm')
+        w = w.merge(mm, on=['game_date', 'player_id'], how='left')
+        w['mm'] = w.mm.fillna(w.margin.median()).fillna(.05)
+        w['close_p_over'] = np.where(w.margin.notna(), io / (io + iu),
+                                     np.where(w.over.notna(), io / (1 + w.mm), 1 - iu / (1 + w.mm)))
+        own.append(w.dropna(subset=['close_p_over']).assign(book=mk.BOOK_COL[bk])[pk + ['book', 'close_p_over']])
+    own = pd.concat(own, ignore_index=True)
+    return own.rename(columns={'number': 'line'}), consensus.rename(columns={'number': 'line'})
 
 
 def daily_frame(bets, adj, start, keep):
@@ -160,12 +168,11 @@ def clv_table(bets, ref):
     own, consensus = closing_fair(tuple(sorted(s.date.unique())))
     if own.empty:
         return pd.DataFrame(), pd.DataFrame()
-    s['nkey'] = s.name.map(mk.norm_name)
     if ref == 'own':
         s = s.merge(own.rename(columns={'game_date': 'date', 'line': 'number', 'book': 'bet_book'}),
-                    on=['date', 'bet_book', 'nkey', 'number'], how='inner')
+                    on=['date', 'bet_book', 'player_id', 'number'], how='inner')
     else:
-        s = s.merge(consensus.rename(columns={'game_date': 'date', 'line': 'number'}), on=['date', 'nkey', 'number'], how='inner')
+        s = s.merge(consensus.rename(columns={'game_date': 'date', 'line': 'number'}), on=['date', 'player_id', 'number'], how='inner')
     s = s.drop_duplicates(keys)
     s['p_close'] = np.where(s.over_under == 'Over', s.close_p_over, 1 - s.close_p_over)
     s['clv'] = s.p_close * s.dec - 1
