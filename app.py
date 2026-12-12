@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # ── Config ──
 USERS = ['EAC', 'larBear']
 PRIMARY = ['FanDuel', 'DraftKings', 'BetMGM']  # best book is always one of these
-SECONDARY = ['Fanatics']  # limited: shown when it beats the best primary price
+SECONDARY = ['Fanatics', 'Novig']  # limited: shown when it beats the best primary price (Novig: exchange, price moves with size)
 BOOKS = PRIMARY + SECONDARY
 PREFIX = {v['odds_col']: v['col_prefix'] for v in BOOK_META.values()}
 START_BANKROLL = 1000
@@ -234,7 +234,7 @@ def bets_section(plays, games):
             book_cols = [b for b in BOOKS if b in filtered.columns]
             best_price = filtered[prim].max(axis=1)
             best_book = filtered[prim].fillna(-100000).idxmax(axis=1).where(best_price.notna())
-            book_filter = st.selectbox('Book', ['All'] + prim)  # rows where this book has the best price
+            book_filter = st.selectbox('Book', ['All'] + prim + ['Novig'])  # rows where this book has the best price; Novig = lines only Novig posts
             odds_range = st.slider('Odds Range', min_value=-1000, max_value=2000, value=(-200, 1000), step=50)
             if team_filter != 'All':
                 injury_view.render([team_filter], run_date)
@@ -249,7 +249,10 @@ def bets_section(plays, games):
             filtered.insert(0, 'bet', False)
             filtered['line'] = best_price
             filtered['book'] = best_book.fillna('None')
-            if book_filter != 'All':
+            if book_filter == 'Novig':  # lines no other bettable book posts, priced at Novig
+                novig_only = filtered['Novig'].notna() & filtered[[b for b in book_cols if b != 'Novig']].isna().all(axis=1)
+                filtered = filtered[novig_only].assign(book='Novig', line=filtered['Novig'])
+            elif book_filter != 'All':
                 filtered = filtered[filtered['book'] == book_filter]
             book_price, book_amt, book_ev = (pd.Series(float('nan'), index=filtered.index) for _ in range(3))
             for b in book_cols:
@@ -300,8 +303,12 @@ def bets_section(plays, games):
                     )
                     submitted = st.form_submit_button('Save Bets', type='primary')
                 with st.expander('All book prices'):
-                    odds_cols = [v['odds_col'] for v in BOOK_META.values() if v['odds_col'] in filtered.columns]
-                    st.dataframe(filtered[['name', 'over_under', 'number', 'model_line'] + odds_cols], hide_index=True, width='content')
+                    odds_cols = ['Novig'] + [v['odds_col'] for v in BOOK_META.values() if v['odds_col'] in filtered.columns and v['odds_col'] != 'Novig']
+                    beats = filtered['Novig'] > filtered[prim].max(axis=1)  # Novig better than the best primary price
+                    st.dataframe(filtered[['name', 'over_under', 'number', 'model_line'] + odds_cols].style
+                                 .apply(lambda c: ['background-color: #9AE6B4' if c.name == 'Novig' and beats[i] else '' for i in c.index])
+                                 .format('{:.0f}', subset=['model_line'] + odds_cols, na_rep='').format('{:.1f}', subset=['number']),
+                                 hide_index=True, width='content')
                 if submitted:
                     selected = edited[edited['bet'] == True]
                     if selected.empty:

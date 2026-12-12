@@ -14,7 +14,7 @@ books = {
     'pinnacle': {'col_prefix': 'Pinnacle', 'odds_col': 'Pinnacle', 'role': 'info'},
     'kalshi': {'col_prefix': 'Kalshi', 'odds_col': 'Kalshi', 'role': 'info'},
     'betrivers': {'col_prefix': 'BetRivers', 'odds_col': 'BetRivers', 'role': 'info'},
-    'novig': {'col_prefix': 'Novig', 'odds_col': 'Novig', 'role': 'info'},
+    'novig': {'col_prefix': 'Novig', 'odds_col': 'Novig', 'role': 'secondary'},
 }
 assert len(books) <= 10, 'An 11th bookmaker doubles the cost of every odds call'
 
