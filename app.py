@@ -469,4 +469,4 @@ with bets_tab:
     special_markets(games)
 
 with parlays_tab:
-    parlay_view.render(plays, games, get_preds(MODEL_NAME, run_date, pivot=True), od, active_user, run_date, PRIMARY)  # no Fanatics for now: limited stakes
+    parlay_view.render(plays, games, get_preds(MODEL_NAME, run_date, pivot=True), od, active_user, run_date, PRIMARY + ['Novig'])  # no Fanatics for now: limited stakes
