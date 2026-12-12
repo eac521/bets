@@ -41,7 +41,7 @@ def render(plays, games, preds, od, user, date, books):
         return
     book = st.selectbox('Book', book_cols, key='parlay_book')
     ev_col, amt_col = '{}EV'.format(PREFIX[book]), '{}Amount'.format(PREFIX[book])
-    best = plays[book_cols].max(axis=1)  # best price across the books you bet; a tie counts as best
+    best = plays[book_cols if book == 'Novig' else [b for b in book_cols if b != 'Novig']].max(axis=1)  # best price across the books you bet (Novig only counts on its own list); a tie counts as best
     p = plays[plays[book].notna() & (plays[amt_col] > 0) & (plays[book] >= best)].copy()  # +EV here and no better price elsewhere
     if p.empty:
         st.info('No +EV plays where {} has the best price right now.'.format(book))
@@ -52,7 +52,7 @@ def render(plays, games, preds, od, user, date, books):
     p['game'] = [game_of.get(t, (None, t))[1] for t in p.team]
 
     st.caption('+EV plays where {} has the best price (ties included) across {}. Tick two or three (the box at the left of each row).'.format(
-        book, ', '.join(book_cols)))
+        book, ', '.join(book_cols if book == 'Novig' else [b for b in book_cols if b != 'Novig'])))
     event = st.dataframe(
         p[['name', 'team', 'over_under', 'number', 'model_prob', 'model_line', 'leg_price', 'ev', 'kelly']],
         on_select='rerun', selection_mode='multi-row', key='parlay_pick_{}'.format(book), hide_index=True, width='content',
