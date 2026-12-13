@@ -86,8 +86,10 @@ def roster_change(changes, apply=False, today=None):
             'ORDER BY game_date', (pid, old_id, date)).fetchall()
         plan['add'] = conn.execute(
             'SELECT game_id, game_date FROM teamLog t WHERE team_id = ? AND game_date >= ? '
-            'AND NOT EXISTS (SELECT 1 FROM plyrLogs p WHERE p.player_id = ? AND p.game_id = t.game_id) ORDER BY game_date',
-            (new_id, max(date, today), pid)).fetchall()
+            'AND NOT EXISTS (SELECT 1 FROM plyrLogs p WHERE p.player_id = ? AND p.game_id = t.game_id '
+            # an old-team placeholder for the same game (old vs new team) is deleted above, so it still needs adding
+            'AND NOT (p.team_id IS ? AND p.min IS NULL AND p.game_date >= ?)) ORDER BY game_date',
+            (new_id, max(date, today), pid, old_id, date)).fetchall()
         plan['repull'] = conn.execute(
             'SELECT game_id, game_date FROM teamLog WHERE team_id = ? AND game_date >= ? AND game_date < ? ORDER BY game_date',
             (new_id, date, today)).fetchall()

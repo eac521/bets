@@ -151,3 +151,13 @@ def test_rolls_back_if_played_old_team_games_change(db):
     with pytest.raises(RuntimeError, match='played old-team game counts changed'):
         roster_change([{'name': 'LeBron James', 'team': 'GSW', 'date': '2026-12-06'}], apply=True, today=TODAY)
     assert (q(db, 'SELECT * FROM plyrLogs'), q(db, 'SELECT * FROM rosters')) == before
+
+
+def test_game_against_old_team_is_kept(db):
+    '''A game between the old and new team: the old-team placeholder is replaced by a new-team row, not dropped.'''
+    c = sqlite3.connect(db)
+    c.execute('INSERT INTO teamLog VALUES (?,?,?)', ('0022600107', '2026-12-07', GSW))
+    c.commit()
+    c.close()
+    roster_change([{'name': 'LeBron James', 'team': 'GSW', 'date': '2026-12-06'}], apply=True, today=TODAY)
+    assert ('2026-12-07', GSW, None) in logs(db, '2544')
