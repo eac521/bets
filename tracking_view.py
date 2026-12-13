@@ -28,10 +28,10 @@ def settled_bets(user, since):
     df['player_id'] = df.player_id.astype(str)
     df['dec'] = mk.decimal(df.final_line.astype(float))
     df['bucket'] = pd.cut(df.dec, BUCKETS, labels=BUCKET_LABELS)
-    p = pd.read_sql('''SELECT CAST(b.player_id AS TEXT) AS player_id, b.date, b.number,
+    p = pd.read_sql('''SELECT b.player_id, b.date, b.number,
                               SUM(CASE WHEN p.number > b.number THEN p.model_prob ELSE 0 END) AS p_over
                        FROM (SELECT DISTINCT player_id, date, number FROM bets WHERE user = ? AND market = 'threes' AND date >= ?) b
-                       JOIN predictions p ON CAST(p.player_id AS INTEGER) = CAST(b.player_id AS INTEGER) AND p.date = b.date AND p.market = 'threes'
+                       JOIN predictions p ON p.player_id = b.player_id AND p.date = b.date AND p.market = 'threes'
                        GROUP BY 1, 2, 3''', db.conn, params=[user, since])
     df = df.merge(p, on=['player_id', 'date', 'number'], how='left')
     df['p_model'] = np.where(df.over_under == 'Over', df.p_over, 1 - df.p_over)

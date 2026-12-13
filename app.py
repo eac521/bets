@@ -108,13 +108,12 @@ def create_todays_bets(MODEL_NAME,date=None,value=0,test=False,bankroll=1000):
     wide = get_preds(MODEL_NAME,date,pivot=True)
     preds = od.oddsTable(wide)
     if test:
-        odf = pd.read_sql('''SELECT name, CASE side WHEN 'over' THEN 'Over' ELSE 'Under' END AS over_under, number,
+        odf = pd.read_sql('''SELECT player_id, CASE side WHEN 'over' THEN 'Over' ELSE 'Under' END AS over_under, number,
                                     fanduel AS FanDuel, draftkings AS DraftKings, espnbet AS theScore_Bet
         FROM playerLines
-        LEFT JOIN players USING (player_id)
         WHERE game_date = ? AND stat = 'threes' AND status = 'ok' ''', etl.conn, params=[date])
     else:
-        odf = od.latest_odds(MODEL_NAME, date)
+        odf = od.latest_odds(MODEL_NAME, date, etl.conn)
         if odf.empty:
             return pd.DataFrame()
     df = od.bet_table(preds, odf)
@@ -127,7 +126,7 @@ def create_todays_bets(MODEL_NAME,date=None,value=0,test=False,bankroll=1000):
 def load_current_plays(user, date):
     """Load bets already placed today so they drop off the active list."""
     query = """
-        SELECT CAST(player_id AS INTEGER) AS player_id, over_under, number
+        SELECT player_id, over_under, number
         FROM bets
         WHERE date = ?
         AND user = ?
