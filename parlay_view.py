@@ -19,7 +19,7 @@ MAX_LEGS = 3
 @st.cache_data(ttl=60)
 def held_today(user, date):
     '''Stakes already placed today as straight bets, per player, side and line.'''
-    q = '''SELECT CAST(player_id AS INTEGER) AS player_id, over_under, number, SUM(bet_amount) AS held
+    q = '''SELECT player_id, over_under, number, SUM(bet_amount) AS held
            FROM bets WHERE date = ? AND user = ? AND bet_amount IS NOT NULL GROUP BY 1, 2, 3'''
     return pd.read_sql(q, db.conn, params=[date, user])
 

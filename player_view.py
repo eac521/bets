@@ -81,7 +81,7 @@ def game_log(player_id, date):
 def predictions(player_id, start, end):
     q = '''SELECT date, number, model_prob FROM predictions
            WHERE player_id = ? AND date BETWEEN ? AND ? AND market = 'threes' '''
-    return pd.read_sql(q, db.conn, params=[int(player_id), start, end])
+    return pd.read_sql(q, db.conn, params=[str(player_id), start, end])
 
 
 @st.cache_data(ttl=300)

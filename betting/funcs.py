@@ -187,9 +187,11 @@ class odds():
         odf = odf.merge(best.groupby(['player_name', 'line', 'side']).as_of.max().reset_index(), on=['player_name', 'line', 'side'])
         return odf.rename(columns={'player_name': 'name', 'line': 'number', 'side': 'over_under'})
 
-    def latest_odds(self, market, date=None):
-        '''Current prices for a model's markets from today's snapshots (no API call).'''
-        return self.best_prices(self.read_snapshots(date), self.market_vars[market]['markets'].split(','))
+    def latest_odds(self, market, date, conn):
+        '''Current prices for a model's markets from today's snapshots (no API call), keyed by player_id through
+        player_alias like playerLines (book spellings such as "Tristan da Silva" differ from players.name).'''
+        odf = self.best_prices(self.read_snapshots(date), self.market_vars[market]['markets'].split(','))
+        return odf.merge(pd.read_sql('SELECT player_name AS name, player_id FROM player_alias', conn), on='name').drop(columns='name')
 
     @staticmethod
     def settle_bets(conn, user, since):
@@ -283,7 +285,7 @@ class odds():
         bks = sportsbooks or [k for k, v in books.items() if v['role'] != 'info']
 
         active = {k: v for k, v in books.items() if k in bks}
-        final = lines.merge(odf, how='left', on=['name', 'number', 'over_under'])
+        final = lines.merge(odf, how='left', on=['player_id', 'number', 'over_under'])
         final['model_line'] = [self.convertPercentToOdds(x) for x in final.model_prob]
         for book, meta in active.items():
             odds_col = meta['odds_col']

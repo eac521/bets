@@ -118,7 +118,7 @@ def run_model(model_name,date=None):
     final = idInfo.join(preds).melt(id_vars=['market', 'player_id', 'date'],
          value_vars=[col for col in preds if isinstance(col, int)],
          value_name='model_prob',
-         var_name='number').round(6)
+         var_name='number').round(6).astype({'player_id': str})  # TEXT like every other player_id column
     df.rename(columns={'value':'model_prob'}, inplace=True)
     etl.insert_data(final,'predictions',sort=True)
     return df
