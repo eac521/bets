@@ -1,5 +1,8 @@
 -- Phi coefficient: points vs threes per player, vs league (main lines)
--- Sorted with the players whose link is weakest relative to the league first.
+-- pts_line / threes_line = the main lines on :game_date (blank if the player has none that day); history is
+-- games before :game_date. Players with lines that day come first, each group sorted weakest link vs league first.
+-- Filters (applied last): :todays_games_only = Yes keeps only players with lines on :game_date;
+-- :team = a team abbreviation (e.g. BOS) keeps only that team's game on :game_date (both teams), all = every game.
 -- "True" = points :pts_side AND threes :threes_side (Over / Under), each graded against that game's main
 -- line in playerLines (is_main = 1, status ok). Only games with both main lines and minutes played count.
 -- phi > 0 = the combo hits together more than independence; phi_vs_lg = player minus the "standard player"
@@ -13,6 +16,8 @@
 -- :threes_side = Under
 -- :min_games = 10
 -- :min_margin = 3
+-- :todays_games_only = Yes
+-- :team = all
 WITH g AS (
     SELECT pl.player_id,
            CASE WHEN :pts_side = 'Over' THEN pl.pts > lp.number ELSE pl.pts < lp.number END AS p_true,
@@ -24,7 +29,7 @@ WITH g AS (
      AND lp.stat = 'points' AND lp.is_main = 1 AND lp.status = 'ok' AND lp.side = lower(:pts_side)
     JOIN playerLines lt ON lt.game_id = pl.game_id AND lt.player_id = pl.player_id
      AND lt.stat = 'threes' AND lt.is_main = 1 AND lt.status = 'ok' AND lt.side = lower(:threes_side)
-    WHERE pl.game_date BETWEEN :start_date AND date('now', 'localtime', '-1 day')
+    WHERE pl.game_date >= :start_date AND pl.game_date < :game_date
       AND pl.game_id LIKE '002%'
       AND pl.min > 0
 ),
@@ -51,8 +56,17 @@ withlg AS (
     SELECT NULL, SUM(a), SUM(b), SUM(c), SUM(d), SUM(n), SUM(mkt_indep * n) / SUM(n), SUM(phi * n) / SUM(n)
     FROM phi WHERE phi IS NOT NULL
 ),
-lg AS (SELECT phi FROM withlg WHERE player_id IS NULL)
-SELECT COALESCE(p.name, 'LEAGUE') AS name, x.player_id, x.n AS games,
+lg AS (SELECT phi FROM withlg WHERE player_id IS NULL),
+day AS (   -- main lines on :game_date
+    SELECT player_id, MAX(game_id) AS game_id,
+           MAX(CASE WHEN stat = 'points' THEN number END) AS pts_line,
+           MAX(CASE WHEN stat = 'threes' THEN number END) AS threes_line
+    FROM playerLines
+    WHERE game_date = :game_date AND is_main = 1 AND status = 'ok' AND side = 'over'
+      AND stat IN ('points', 'threes')
+    GROUP BY player_id
+)
+SELECT COALESCE(p.name, 'LEAGUE') AS name, x.player_id, t.pts_line, t.threes_line, x.n AS games,
        x.a AS both_true, x.b AS pts_only, x.c AS threes_only, x.d AS neither,
        ROUND(1.0 * x.a / x.n, 3)                              AS p_both,
        ROUND(1.0 * (x.a + x.b) / x.n * (x.a + x.c) / x.n, 3)  AS p_both_if_indep,
@@ -63,5 +77,10 @@ SELECT COALESCE(p.name, 'LEAGUE') AS name, x.player_id, x.n AS games,
 FROM withlg x
 CROSS JOIN lg
 LEFT JOIN players p USING (player_id)
-ORDER BY x.player_id IS NOT NULL, x.phi IS NULL,
+LEFT JOIN day t USING (player_id)
+WHERE x.player_id IS NULL   -- the LEAGUE row always shows
+   OR ((:todays_games_only <> 'Yes' OR t.player_id IS NOT NULL)
+       AND (:team = 'all' OR t.game_id IN (SELECT pl.game_id FROM playerLines pl JOIN teams tm USING (team_id)
+                                           WHERE pl.game_date = :game_date AND tm.teamAbrv = upper(:team))))
+ORDER BY x.player_id IS NOT NULL, t.player_id IS NULL, x.phi IS NULL,
          (x.phi - lg.phi) * CASE WHEN lg.phi < 0 THEN -1 ELSE 1 END   -- weakest link vs league first
