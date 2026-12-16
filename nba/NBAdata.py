@@ -75,7 +75,7 @@ class data(base):
         tmsa = self.weighted_moving_avg(tmsa, 5, 15, 'abv_fgallowed', 'opp_id')
         tmsa = self.rolling_coeffecient_var(tmsa, 5, 15, 'wide_fg3allowed', 'opp_id')
         plsh = self.rolling_player_shot(df)
-        final = df.merge(plsh, how='left', on=['player_id', 'game_date']).merge(tmsa, how='left',
+        final = df.merge(plsh, how='left', on=['player_id', 'game_id']).merge(tmsa, how='left',
                                                                                 on=['game_date', 'opp_id'])
         final['abv_kurtSkew'] = final.abv_fgakurt * final.abv_fgaskew
         final['crn_kurtSkew'] = final.crn_fgakurt * final.crn_fgaskew
@@ -156,7 +156,7 @@ class data(base):
         # quants = ([1/6,1/3,.5,2/3,5/6,1],['st','nd','rd','rth','fth','xth'])
         shots = [col for col in df.columns if re.search('_fga$', col) != None]
 
-        pdf = df[['game_date', 'player_id']]
+        pdf = df[['game_id', 'player_id']]
         for col in shots:
             skew = df.groupby(['player_id'])[col].rolling(15, closed='left', min_periods=5).skew()
             kurt = df.groupby(['player_id'])[col].rolling(15, closed='left', min_periods=5).kurt()

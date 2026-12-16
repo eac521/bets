@@ -108,9 +108,10 @@ def run_model(model_name,date=None):
     td = td[(td.game_date == date) & (td.eligible == 1)]
     if td.empty:
         return logger.info('No eligible players on {}, no predictions made'.format(date))
+    assert not td.duplicated(['player_id', 'game_date']).any(), f"duplicate player-dates on {date}: {td[td.duplicated(['player_id', 'game_date'], keep=False)].player_id.unique().tolist()}"
     td = model.standRobust_scaler(td)
     preds = model.model.predict(sm.add_constant(td.filter(model.features), has_constant='add'))
-    idInfo = model.data[(model.data.game_date == date) & (model.data.eligible == 1)][['name','player_id','team','game_id']].copy()
+    idInfo = td[['name','player_id','team','game_id']].copy()
     idInfo['name'] = data.standardize_names(idInfo['name'])
     df = od.oddsTable(idInfo[['name','player_id','team']].join(preds))
     preds['date'] = date
