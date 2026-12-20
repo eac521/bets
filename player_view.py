@@ -204,6 +204,13 @@ def render(date, user=None, since=None):
     playing = teams_playing(date)
     team_ids = sorted(TEAM_NAMES, key=lambda t: (t not in playing, TEAM_NAMES[t]))  # teams playing that day first
     c1, c2 = st.columns(2)
+    link_pid = st.query_params.get('player')
+    from_link = link_pid is not None and st.session_state.get('player_tab_link') != link_pid  # first run after opening a Bets-tab link
+    if from_link:
+        st.session_state['player_tab_link'] = link_pid
+        last_team = pd.read_sql('SELECT team_id FROM pgames WHERE player_id = ? AND substr(game_date,1,10) <= ? ORDER BY game_date DESC LIMIT 1', db.conn, params=[link_pid, date]).team_id.astype(str)
+        if len(last_team) and last_team.iloc[0] in TEAM_NAMES:
+            st.session_state['player_tab_team'] = last_team.iloc[0]
     team = c1.selectbox('Team', team_ids, format_func=lambda t: TEAM_NAMES[t] + ('  • plays {}'.format(date) if t in playing else ''), key='player_tab_team')
     players = roster(team, date)
     if players.empty:
@@ -211,6 +218,8 @@ def render(date, user=None, since=None):
         return
     today_ids = predicted_ids(date)
     players['label'] = players.name + np.where(players.player_id.astype(str).isin(today_ids), '  • predicted', '')
+    if from_link and link_pid in players.player_id.astype(str).values:
+        st.session_state['player_tab_player'] = players.label[players.player_id.astype(str) == link_pid].iloc[0]
     pick = c2.selectbox('Player', players.label.tolist(), key='player_tab_player')
     row = players[players.label == pick].iloc[0]
     pid, name = str(row.player_id), row['name']

@@ -10,6 +10,7 @@ os.makedirs('logs', exist_ok=True)
 
 import re
 import datetime as dt
+from urllib.parse import quote
 import pandas as pd
 import streamlit as st
 
@@ -246,6 +247,7 @@ def bets_section(plays, games):
 
             # Each row is priced at its best primary book; the Book filter keeps the rows where that is the chosen book
             filtered.insert(0, 'bet', False)
+            filtered['page'] = [f'?name={quote(n)}&player={p}' for n, p in zip(filtered['name'], filtered['player_id'])]  # opens the Player tab on him in a new tab
             filtered['line'] = best_price
             filtered['book'] = best_book.fillna('None')
             if book_filter == 'Novig':  # lines no other bettable book posts, priced at Novig
@@ -277,11 +279,12 @@ def bets_section(plays, games):
                     ev_config.update({col: st.column_config.NumberColumn(col, format='dollar') for col in filtered.columns if col.endswith('Amount')})
                     edited = st.data_editor(
                         filtered,
-                        column_order=['bet', 'name', 'team', 'over_under', 'number', 'held', 'model_line', 'line', 'wager', 'ev',
+                        column_order=['bet', 'page', 'team', 'over_under', 'number', 'held', 'model_line', 'line', 'wager', 'ev',
                                       'book', 'price', 'boost', 'free_bet'],  # everything else stays in the frame, hidden
-                        disabled=['name', 'team', 'over_under', 'number', 'held', 'model_line', 'book_price', 'line', 'ev'],
+                        disabled=['page', 'name', 'team', 'over_under', 'number', 'held', 'model_line', 'book_price', 'line', 'ev'],
                         column_config={
                             'bet': st.column_config.CheckboxColumn('Bet?'),
+                            'page': st.column_config.LinkColumn('Player', display_text=r'name=([^&]*)', help='Opens his player page in a new tab'),
                             'over_under': st.column_config.TextColumn('O/U'),
                             'number': st.column_config.NumberColumn('Line', format='%.1f'),
                             'held': st.column_config.TextColumn('Held', help='Lines already bet on this player today'),
@@ -437,7 +440,8 @@ def special_markets(games):
 
 
 # ── Tabs: Bets, Parlays, Player, Tracking, Query. Each tab is a fragment: a widget in one tab reruns only that tab. ──
-bets_tab, parlays_tab, player_tab, tracking_tab, query_tab = st.tabs(['Bets', 'Parlays', 'Player', 'Tracking', 'Query'])
+bets_tab, parlays_tab, player_tab, tracking_tab, query_tab = st.tabs(['Bets', 'Parlays', 'Player', 'Tracking', 'Query'],
+                                                                     default='Player' if 'player' in st.query_params else None)  # a player link from the Bets table
 with player_tab:
     player_view.render(run_date, active_user, SEASON_START)
 with tracking_tab:
