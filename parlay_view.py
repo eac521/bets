@@ -87,8 +87,8 @@ def player_stack(plays, games, preds, od, user, date, book):
             key = f"{x}|{'|'.join(combo.player_id.astype(str))}"
             joint = float(combo.model_prob.prod())
             c = st.columns(widths, vertical_alignment='center')
-            by_k = surv.loc[combo.player_id, [k for k in nums if k >= 1]].prod()  # every player at k+, for each k
-            ladder = ' · '.join(f'{k:g}+ {od.fair_odds(q):+d}' for k, q in by_k.items() if q >= .01)  # fair_odds caps below 1%
+            by_k = surv.loc[combo.player_id, [k for k in nums if 2 <= k <= 10]].prod()  # every player at k+, for k = 2..10 (as far as the PMF goes)
+            ladder = ' · '.join(f"{k:g}+ {od.fair_odds(q):+d}" if q >= .01 else f'{k:g}+ >+9900' for k, q in by_k.items())  # fair_odds caps at 1%
             c[0].markdown(f"{', '.join(combo.name)} ({x}+ each)  \n:gray[fair by X: {ladder}]")
             c[1].markdown(f'{joint:.1%}')
             c[2].markdown(f'{od.fair_odds(joint):+d}')
