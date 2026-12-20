@@ -1,11 +1,12 @@
 """
 Parlays tab: pick a book, tick two or three of its +EV plays, and price every combination (each pair and the three-leg).
 Only plays where that book has the best price are listed. Enter the book's parlay price to get EV and the Kelly stake; Save records the ticket to parquet (nba/data/parlays).
-Player stack sub-tab: players with a +EV over at the book, each to make X+ threes, priced as one ticket (DraftKings' player stack).
+Player stack sub-tab: players with a +EV over at the book whose threes add up to X+, priced as one ticket (DraftKings' player stack).
 Results and P&L still come from the Pikkit reconcile. Rendered by app.py as its second tab.
 """
 from itertools import combinations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -32,8 +33,9 @@ def leg_label(r):
 
 def player_stack(plays, games, preds, od, user, date, book):
     '''
-    Player stack (DraftKings' name): every player in the stack makes X+ threes, at one price from the book.
-    Pool = players with a +EV over at this book (any line). Joint = product of each player's P(threes >= X) from his PMF.
+    Player stack (DraftKings' name): the players' threes added together reach X+, at one price from the book.
+    Pool = players with a +EV over at this book (any line). P(total >= X) comes from convolving the players' PMFs (independent:
+    different games only). The top class ("9+") counts as exactly 9, so totals that need a player past 9 are slightly understated.
     '''
     ev_col, amt_col = f'{PREFIX[book]}EV', f'{PREFIX[book]}Amount'
     overs = plays[(plays.over_under == 'Over') & plays[book].notna()]
@@ -42,30 +44,25 @@ def player_stack(plays, games, preds, od, user, date, book):
         st.info(f'No +EV overs at {book} right now.')
         return
     nums = sorted(c for c in preds.columns if isinstance(c, (int, float)))
-    x = int(st.number_input('Threes each (X+)', min_value=1, max_value=int(max(nums)), value=2, step=1, key='stack_x'))
+    x = int(st.number_input('Total threes (X+)', min_value=1, max_value=int(max(nums)) * MAX_STACK, value=4, step=1, key='stack_x'))
     pmf = preds[preds.player_id.isin(ev_overs.player_id)].set_index('player_id')[nums].fillna(0).astype(float)
-    surv = pmf[nums[::-1]].cumsum(axis=1)[nums].div(pmf.sum(axis=1), axis=0)  # P(threes >= k) per player, one column per k
-    p_x = surv[x]
-    x_price = overs[overs.number == x - .5].set_index('player_id')[book]  # this book's over (X - 0.5) price; plays only carries lines +EV at some book
+    pmf = pmf.div(pmf.sum(axis=1), axis=0)
     lines = ev_overs.groupby('player_id').apply(lambda g: ', '.join(f'O{r.number:g} ({int(r[book]):+d})' for _, r in g.iterrows()))
     pool = ev_overs.drop_duplicates('player_id')[['player_id', 'name', 'team', ev_col]].reset_index(drop=True)  # sorted by best EV
-    pool = pool.assign(ev_lines=pool.player_id.map(lines), model_prob=pool.player_id.map(p_x),
-                       leg_price=pool.player_id.map(x_price), number=x - .5, over_under='Over', game_date=date)
-    pool['fair'] = [od.fair_odds(p) for p in pool.model_prob]
+    pool = pool.assign(ev_lines=pool.player_id.map(lines), mean=pool.player_id.map(pmf @ pd.Series(nums, index=nums)),
+                       over_under='Stack', number=x - .5, leg_price=float('nan'), model_prob=float('nan'), game_date=date)
     game_of = {t: (g.game_id, g.game_label) for g in games.itertuples() for t in g.game_label.split(' @ ')}
     pool['game_id'] = [game_of.get(t, (None, None))[0] for t in pool.team]
     pool['game'] = [game_of.get(t, (None, t))[1] for t in pool.team]
 
-    st.caption(f'Players with a +EV over at {book} (any line), best EV first. Tick two to {MAX_STACK}; every combination of them from different games is priced with each player at {x}+ threes.')
+    st.caption(f'Players with a +EV over at {book} (any line), best EV first. Tick two to {MAX_STACK}; every combination of them from different games is priced on their threes added together reaching {x}+.')
     event = st.dataframe(
-        pool[['name', 'team', 'ev_lines', ev_col, 'model_prob', 'fair', 'leg_price']],
+        pool[['name', 'team', 'ev_lines', ev_col, 'mean']],
         on_select='rerun', selection_mode='multi-row', key=f'stack_pick_{book}', hide_index=True, width='content',
         column_config={
             'name': 'Player', 'team': 'Team', 'ev_lines': st.column_config.TextColumn(f'+EV overs at {book}'),
             ev_col: st.column_config.NumberColumn('Best EV', format='percent'),
-            'model_prob': st.column_config.NumberColumn(f'P({x}+)', format='percent'),
-            'fair': st.column_config.NumberColumn(f'Fair {x}+', format='%+d'),
-            'leg_price': st.column_config.NumberColumn(f'{book} O{x - .5:g}', format='%+d'),
+            'mean': st.column_config.NumberColumn('Expected 3PM', format='%.2f'),
         })
     rows = list(event.selection.rows)
     if len(rows) > MAX_STACK:
@@ -75,7 +72,7 @@ def player_stack(plays, games, preds, od, user, date, book):
         return
     legs = pool.iloc[rows]
 
-    st.subheader(f'Stacks: {x}+ threes each')
+    st.subheader(f'Stacks: {x}+ threes combined')
     widths = [5, 1.2, 1.2, 1.6, 1.2, 1.2, 1.6, 1.2]
     for col, title in zip(st.columns(widths), ['Players', 'Model p', 'Fair', f'{book} price', 'EV', 'Kelly', 'Stake ($)', '']):
         col.caption(title)
@@ -85,16 +82,17 @@ def player_stack(plays, games, preds, od, user, date, book):
             if combo.game.duplicated().any():  # different games only: same-game threes are correlated (pace, game script)
                 continue
             key = f"{x}|{'|'.join(combo.player_id.astype(str))}"
-            joint = float(combo.model_prob.prod())
+            total = pmf.loc[combo.player_id.iloc[0]].to_numpy()
+            for pid in combo.player_id.iloc[1:]:
+                total = np.convolve(total, pmf.loc[pid].to_numpy())  # P(combined threes = k), k = 0, 1, 2, ...
+            joint = float(total[x:].sum())
+            ladder = ' · '.join(f'{k}+ {od.fair_odds(total[k:].sum()):+d}' if total[k:].sum() >= .01 else f'{k}+ >+9900' for k in range(2, 11))  # fair_odds caps at 1%
             c = st.columns(widths, vertical_alignment='center')
-            by_k = surv.loc[combo.player_id, [k for k in nums if 2 <= k <= 10]].prod()  # every player at k+, for k = 2..10 (as far as the PMF goes)
-            ladder = ' · '.join(f"{k:g}+ {od.fair_odds(q):+d}" if q >= .01 else f'{k:g}+ >+9900' for k, q in by_k.items())  # fair_odds caps at 1%
-            c[0].markdown(f"{', '.join(combo.name)} ({x}+ each)  \n:gray[fair by X: {ladder}]")
+            c[0].markdown(f"{', '.join(combo.name)} ({x}+ combined)  \n:gray[fair by total: {ladder}]")
             c[1].markdown(f'{joint:.1%}')
             c[2].markdown(f'{od.fair_odds(joint):+d}')
-            start = od.parlay_price(combo.leg_price) if combo.leg_price.notna().all() else None
-            price = c[3].number_input('Price', value=start, step=5, key=f'stack_price_{book}_{key}', placeholder='price', label_visibility='collapsed',
-                                      help=f"Starts at the product of {book}'s O{x - .5:g} prices when it has them all; enter the stack price the book offers")
+            price = c[3].number_input('Price', value=None, step=5, key=f'stack_price_{book}_{key}', placeholder='price', label_visibility='collapsed',
+                                      help='Enter the stack price the book offers')
             if price is None or abs(price) < 100:
                 c[4].markdown('enter the price' if price is None else ':red[not a price]')
                 continue
@@ -106,9 +104,9 @@ def player_stack(plays, games, preds, od, user, date, book):
             if c[7].button('Save', key=f'stack_save_{book}_{key}', disabled=stake <= 0):
                 od.save_parlay(combo, book, user, stake, price, joint, kelly)
                 st.toast(f'Saved {size}-player {x}+ stack at {book} {int(price):+d} for ${stake:,.2f}')
-    st.caption(f'Model p = each player\'s P({x}+ threes) from his distribution, multiplied (independent). Combinations with two players from the same game are skipped. '
-               'EV and Kelly use the raw model probability, and a stack multiplies any overstatement in each leg. '
-               f'Save records the ticket to nba/data/parlays as legs of Over {x - .5:g}; leg price is blank where {book} has no O{x - .5:g} line.')
+    st.caption(f'Model p = P(the players\' threes add up to {x}+), from their distributions convolved (independent; same-game combinations are skipped). '
+               'The model\'s top class ("9+") counts as 9, so a total that needs one player past 9 is slightly understated. EV and Kelly use the raw model probability. '
+               f'Save records the ticket to nba/data/parlays with side "Stack" and line {x - .5:g} (the combined total) on every player.')
 
 
 @st.fragment  # its widgets rerun only this tab
