@@ -93,7 +93,7 @@ class etl(base):
 		time.sleep(np.random.randint(1, 15))
 		shts = self.tracking_shot_spots(game_dates)
 		logrbs = log.merge(rbs, how='left', on=['PLAYER_ID', 'GAME_ID', 'TEAM_ID', 'GAME_DATE']).fillna(0)
-		logRbsSht = logrbs.merge(shts, how='left', on=['TEAM_ID', 'PLAYER_ID', 'GAME_DATE'])
+		logRbsSht = logrbs.merge(shts.drop(columns='TEAM_ID'), how='left', on=['PLAYER_ID', 'GAME_DATE'])  # not on team: the dashboard can list a traded player under his later team
 		final = logRbsSht.merge(adv, how='left', on=['PLAYER_ID', 'GAME_ID']).merge(bskt, how='left', on=['PLAYER_ID', 'GAME_ID'])
 		final.columns = ['player_id', 'team_id', 'game_id', 'game_date', 'min', 'ftm', 'fta', 'reb', 'ast', 'tov',
 						 'stl', 'blk', 'blka', 'pf',
