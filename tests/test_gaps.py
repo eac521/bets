@@ -56,6 +56,7 @@ class FakeEndpoint:
             'PullUpShot': ['PLAYER_ID', 'PULL_UP_FGM', 'PULL_UP_FGA', 'PULL_UP_FG3M', 'PULL_UP_FG3A'],
             'CatchShoot': ['PLAYER_ID', 'CATCH_SHOOT_FGM', 'CATCH_SHOOT_FGA', 'CATCH_SHOOT_FG3M', 'CATCH_SHOOT_FG3A'],
             'Passing': ['PLAYER_ID', 'PASSES_MADE', 'PASSES_RECEIVED', 'FT_AST', 'SECONDARY_AST', 'POTENTIAL_AST', 'AST_PTS_CREATED', 'AST_ADJ'],
+            'Possessions': ['PLAYER_ID', 'TOUCHES', 'FRONT_CT_TOUCHES', 'TIME_OF_POSS', 'AVG_SEC_PER_TOUCH', 'AVG_DRIB_PER_TOUCH', 'ELBOW_TOUCHES', 'POST_TOUCHES', 'PAINT_TOUCHES'],
             'openness': ['PLAYER_ID', 'PLAYER_LAST_TEAM_ID', 'FG2M', 'FG2A', 'FG3M', 'FG3A'],
         }[kind]
         return [pd.DataFrame([[1] + [4] * (len(cols) - 1), [2] + [2] * (len(cols) - 1)], columns=cols)]
@@ -71,9 +72,9 @@ def test_tracking_insert_matches_table(monkeypatch):
     e.cur = e.conn.cursor()
     e.conn.execute(open(os.path.join(os.path.dirname(__file__), 'data', 'playerTracking_schema.sql')).read())
     out = e.get_tracking_data(['2026-10-31'])
-    rows = e.conn.execute('SELECT player_id, game_date, drive_fga, pullup_fg2m, Wide_Open_FG3A, Very_Tight_FG2M FROM playerTracking ORDER BY 1').fetchall()
-    assert len(out.columns) == 39
-    assert rows == [('1', '2026-10-31', 4, 0, 4, 4), ('2', '2026-10-31', 2, 0, 2, 2)]
+    rows = e.conn.execute('SELECT player_id, game_date, drive_fga, pullup_fg2m, Wide_Open_FG3A, Very_Tight_FG2M, touches, paint_touches FROM playerTracking ORDER BY 1').fetchall()
+    assert len(out.columns) == 47
+    assert rows == [('1', '2026-10-31', 4, 0, 4, 4, 4, 4), ('2', '2026-10-31', 2, 0, 2, 2, 2, 2)]
     assert e.find_tracking_gaps('2026-10-28', '2026-10-31') == ['2026-10-28', '2026-10-29']  # box scores but no tracking
 
 

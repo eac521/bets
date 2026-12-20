@@ -752,6 +752,8 @@ class etl(base):
 			csCols = ['PLAYER_ID', 'CATCH_SHOOT_FGM', 'CATCH_SHOOT_FGA', 'CATCH_SHOOT_FG3M', 'CATCH_SHOOT_FG3A']
 			passCols = ['PLAYER_ID',   'PASSES_MADE', 'PASSES_RECEIVED', 'FT_AST', 'SECONDARY_AST', 'POTENTIAL_AST', 'AST_PTS_CREATED',
 						'AST_ADJ']
+			touchCols = ['PLAYER_ID', 'TOUCHES', 'FRONT_CT_TOUCHES', 'TIME_OF_POSS', 'AVG_SEC_PER_TOUCH', 'AVG_DRIB_PER_TOUCH',
+						'ELBOW_TOUCHES', 'POST_TOUCHES', 'PAINT_TOUCHES']
 			ord =['PLAYER_ID',  'GAME_DATE', 'DRIVE_FGM',
 		   'DRIVE_FGA', 'DRIVE_PASSES', 'DRIVE_AST', 'DRIVE_TOV', 'DRIVE_PF',
 		   'PULL_UP_FG2M', 'PULL_UP_FG2A',
@@ -759,7 +761,7 @@ class etl(base):
 		   'CATCH_SHOOT_FG3M', 'CATCH_SHOOT_FG3A', 'PASSES_MADE',
 		   'PASSES_RECEIVED', 'FT_AST', 'SECONDARY_AST', 'POTENTIAL_AST',
 		   'AST_PTS_CREATED', 'AST_ADJ'] + ['{}_{}'.format(o, s) for o in ['Wide_Open', 'Open', 'Tight', 'Very_Tight']
-		                                   for s in ['FG2M', 'FG2A', 'FG3M', 'FG3A']]
+		                                   for s in ['FG2M', 'FG2A', 'FG3M', 'FG3A']] + touchCols[1:]
 			mergeCols = ['PLAYER_ID']
 			final = pd.DataFrame(columns=ord)
 			l = []
@@ -789,12 +791,18 @@ class etl(base):
 										   pt_measure_type='Passing', player_or_team='Player'
 										   ,timeout=60).get_data_frames()[0]
 				passes = passes.filter(passCols)
+				time.sleep(.8)
+				touches = LeagueDashPtStats(date_from_nullable=date, date_to_nullable=date,season=season,
+										   pt_measure_type='Possessions', player_or_team='Player'
+										   ,timeout=60).get_data_frames()[0]
+				touches = touches.filter(touchCols)
 
 				pop = self.get_open_player_shots([date]).drop(columns='GAME_DATE')  # drives already has GAME_DATE
 				games = drives.merge(pullups,how='left',on=mergeCols)
 				games = games.merge(catchSht,how='left',on=mergeCols)
 				games = games.merge(passes,how='left',on=mergeCols)
 				games = games.merge(pop,how='left',on=mergeCols)
+				games = games.merge(touches,how='left',on=mergeCols)
 				l.append(games)
 			final = pd.concat(l).reindex(columns=ord)
 			final['PLAYER_ID'] = final.PLAYER_ID.astype(int).astype(str)  # stored as text, like the other tables

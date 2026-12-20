@@ -16,6 +16,8 @@ passes INT,recs INT,
  ft_ast INT, secondardy_ast INT,
 potential_assists INT,
 assist_pts_created INT, 
-adjusted_assists INT,
+adjusted_assists INT, Wide_Open_FG2M INT, Wide_Open_FG2A INT, Wide_Open_FG3M INT, Wide_Open_FG3A INT, Open_FG2M INT, Open_FG2A INT, Open_FG3M INT, Open_FG3A INT, Tight_FG2M INT, Tight_FG2A INT, Tight_FG3M INT, Tight_FG3A INT, Very_Tight_FG2M INT, Very_Tight_FG2A INT, Very_Tight_FG3M INT, Very_Tight_FG3A INT,
+touches INT, front_ct_touches INT, time_of_poss REAL, avg_sec_per_touch REAL, avg_drib_per_touch REAL,
+elbow_touches INT, post_touches INT, paint_touches INT,
 PRIMARY KEY (player_id,game_date)
 )
