@@ -278,7 +278,7 @@ def bets_section(plays, games):
                     ev_config = {col: st.column_config.NumberColumn(col, format='percent') for col in filtered.columns if col.endswith('EV')}
                     ev_config.update({col: st.column_config.NumberColumn(col, format='dollar') for col in filtered.columns if col.endswith('Amount')})
                     edited = st.data_editor(
-                        filtered,
+                        filtered.style.set_properties(subset=['page'], color='#FAFAFA' if st.context.theme.type == 'dark' else '#31333F'),  # player names as plain text, still clickable
                         column_order=['bet', 'page', 'team', 'over_under', 'number', 'held', 'model_line', 'line', 'wager', 'ev',
                                       'book', 'price', 'boost', 'free_bet'],  # everything else stays in the frame, hidden
                         disabled=['page', 'name', 'team', 'over_under', 'number', 'held', 'model_line', 'book_price', 'line', 'ev'],
