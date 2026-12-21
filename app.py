@@ -21,7 +21,7 @@ from nba.run import data_pull
 
 etl = NBAetl.etl()
 data = NBAdata.data()
-from betting import funcs, odds_live
+from betting import funcs, odds_live, market
 from betting.constants import books as BOOK_META
 import player_view
 import tracking_view
@@ -307,9 +307,12 @@ def bets_section(plays, games):
                 with st.expander('All book prices'):
                     odds_cols = ['Novig'] + [v['odds_col'] for v in BOOK_META.values() if v['odds_col'] in filtered.columns and v['odds_col'] != 'Novig']
                     beats = filtered['Novig'] > filtered[prim].max(axis=1)  # Novig better than the best primary price
-                    st.dataframe(filtered[['name', 'over_under', 'number', 'model_line'] + odds_cols].style
-                                 .apply(lambda c: ['background-color: #9AE6B4' if c.name == 'Novig' and beats[i] else '' for i in c.index])
-                                 .format('{:.0f}', subset=['model_line'] + odds_cols, na_rep='').format('{:.1f}', subset=['number']),
+                    novig_x = market.decimal(filtered['Novig'])  # Novig's payout multiple, stake included
+                    st.dataframe(filtered[['name', 'over_under', 'number', 'model_line', 'Novig']].assign(**{'Novig x': novig_x})
+                                 .join(filtered[odds_cols[1:]]).style
+                                 .apply(lambda c: ['background-color: #9AE6B4' if c.name in ('Novig', 'Novig x') and beats[i] else '' for i in c.index])
+                                 .format('{:.0f}', subset=['model_line'] + odds_cols, na_rep='').format('{:.1f}', subset=['number'])
+                                 .format('{:.2f}x', subset=['Novig x'], na_rep=''),
                                  hide_index=True, width='content')
                 if submitted:
                     selected = edited[edited['bet'] == True]
@@ -345,6 +348,22 @@ def bets_section(plays, games):
 @st.fragment
 def special_markets(games):
     '''Game leader, make-X, combined / either and H2H calculators for one game. A fragment, like bets_section.'''
+    st.divider()
+    st.header('Odds Kelly Calculator')
+    col1, col2, col3, col4 = st.columns(4)
+    pred_val = col1.number_input('Predicted Odds', value=100)
+    market_val = col2.number_input('Market Odds', value=100.0, format='%g',
+                                   help='American odds, or a payout multiple with the stake included (Novig: 2.4 = +140)')
+    if 1 < market_val < 100:  # a multiple, not American odds
+        market_val = (market_val - 1) * 100 if market_val >= 2 else -100 / (market_val - 1)
+        col2.caption(f'= {market_val:+.0f}')
+
+    if pred_val and market_val:
+        ev = od.ev(pred_val, market_val)
+        bet = od.kellyCrit(pred_val, market_val)
+        col3.metric('EV', '{:.1%}'.format(ev))
+        col4.metric('Bet Amount', '${:.2f}'.format(bet))
+
     ## special markets
     st.divider()
     st.header('Special Markets')
@@ -354,17 +373,6 @@ def special_markets(games):
         st.info('No predictions for {}.'.format(run_date))
         return
     special_market = all_preds[all_preds['team'].isin(game_filter.split(' @ '))]
-
-    col1, col2, col3, col4 = st.columns(4)
-    pred_val = col1.number_input('Predicted Odds', value=100)
-    market_val = col2.number_input('Market Odds', value=100,)
-
-    if pred_val and market_val:
-        ev = od.ev(pred_val, market_val)
-        bet = od.kellyCrit(pred_val, market_val)
-        col3.metric('EV', '{:.1%}'.format(ev))
-        col4.metric('Bet Amount', '${:.2f}'.format(bet))
-
 
     if game_filter != 'All':
         excluded = st.multiselect('Exclude players', sorted(special_market['name'].unique()),
