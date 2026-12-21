@@ -14,6 +14,8 @@ from itertools import combinations
 
 from betting.constants import books, live_markets, game_markets
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from betting import novig
 logger = logging.getLogger(__name__)
 ET = ZoneInfo('America/New_York')
 '''
@@ -128,6 +130,7 @@ class odds():
         if not events:
             return pd.DataFrame()
         snapshot_ts = pd.Timestamp.now(tz=ET).floor('s')
+        nv = ThreadPoolExecutor(1).submit(novig.snapshot, events, pull_sequence, snapshot_ts)  # Novig's own API, in parallel
         l, used = [], 0
         for event in events:
             r = requests.get(url.format(event.get('id'), akey))
@@ -145,6 +148,10 @@ class odds():
             else:
                 logger.error('{} game-lines pull failed ({}): {}'.format(pull_sequence, r.status_code, r.text[:300]))
         df = pd.concat(l, ignore_index=True) if l else pd.DataFrame()
+        nv = nv.result()
+        if not nv.empty and not df.empty:  # Novig's own prices replace the Odds API's Novig rows for the same games and markets
+            nv = nv[nv.event_id.isin(df[(df.book != 'novig') & df.market.isin(nv.market)].event_id)]  # a Novig-only game would hide the other books' earlier prices in best_prices
+            df = pd.concat([df[~((df.book == 'novig') & df.event_id.isin(nv.event_id) & df.market.isin(nv.market))], nv], ignore_index=True)
         if df.empty:
             logger.info('{} pull: no props posted for {} events'.format(pull_sequence, len(events)))
             return df
