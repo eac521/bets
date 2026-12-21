@@ -20,6 +20,13 @@ def od(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_novig(monkeypatch):
+    '''Novig's API is never called from the tests.'''
+    from betting import novig
+    monkeypatch.setattr(novig, 'snapshot', lambda events, seq, ts: pd.DataFrame())
+
+
+@pytest.fixture(autouse=True)
 def built(monkeypatch):
     '''Dates passed to the table builders after a pull; never touches a real database.'''
     from nba import lines
@@ -257,3 +264,39 @@ def test_bankroll_adds_adjustments(od, conn):
     br = od.current_bankroll(conn, 'EAC', start=1000, keep=.8, since='2026-10-01')
     assert br['pnl'] == -17.0 and br['other'] == 50.0
     assert br['set_aside'] == 6.6 and br['bankroll'] == 1026.4
+
+
+def test_novig_api_rows_replace_odds_api_novig(od, monkeypatch):
+    from betting import novig
+    events = [{'id': 'g1', 'commence_time': '2099-01-01T00:00:00Z'}]
+    monkeypatch.setattr(funcs.requests, 'get', fake_api(events, {'g1': game('g1', '2099-01-01T00:00:00Z', {
+        'fanduel': {'player_threes': [outcome('Over', 'Cam Johnson', 120, 2.5)]},
+        'novig': {'player_threes': [outcome('Over', 'Cam Johnson', 130, 2.5)],
+                  'player_points': [outcome('Over', 'Cam Johnson', 105, 14.5)]}})}, []))
+    nv = lambda ev, seq, ts: pd.DataFrame({'event_id': ['g1'], 'game_date': ['2099-01-01'], 'snapshot_ts': [ts.tz_localize(None)],
+                                                'book': ['novig'], 'market': ['player_threes'], 'player_name': ['Cam Johnson'],
+                                                'side': ['Over'], 'line': [2.5], 'price': pd.array([140], dtype='Int64')})
+    monkeypatch.setattr(novig, 'snapshot', nv)
+    df = od.pull_snapshot('manual')
+    assert df[(df.book == 'novig') & (df.market == 'player_threes')].price.tolist() == [140] and set(df.book) == {'fanduel', 'novig'}
+    assert df[df.market == 'player_points'].price.tolist() == [105]  # markets Novig's API pull doesn't cover are kept
+    assert df.snapshot_ts.nunique() == 1   # same pull timestamp, so best_prices keeps both sources
+
+
+def test_novig_only_games_are_not_saved(od, monkeypatch):
+    from betting import novig
+    events = [{'id': g, 'commence_time': '2099-01-01T00:00:00Z'} for g in ['g1', 'g2', 'g3']]
+    api = {'g1': game('g1', '2099-01-01T00:00:00Z', {'fanduel': {'player_threes': [outcome('Over', 'Cam Johnson', 120, 2.5)]}}),
+           'g2': game('g2', '2099-01-01T00:00:00Z', {}),  # nothing back from the Odds API
+           'g3': game('g3', '2099-01-01T00:00:00Z', {'fanduel': {'player_points': [outcome('Over', 'Cam Johnson', 105, 14.5)]}})}  # no threes
+    monkeypatch.setattr(funcs.requests, 'get', fake_api(events, api, []))
+    nv = lambda ev, seq, ts: pd.DataFrame([{'event_id': e['id'], 'game_date': '2099-01-01', 'snapshot_ts': ts.tz_localize(None),
+                                                 'book': 'novig', 'market': 'player_threes', 'player_name': 'Cam Johnson',
+                                                 'side': 'Over', 'line': 2.5, 'price': 140} for e in ev]).astype({'price': 'Int64'})
+    monkeypatch.setattr(novig, 'snapshot', nv)
+    df = od.pull_snapshot('manual')
+    assert df[df.book == 'novig'].event_id.tolist() == ['g1']
+    assert set(df[df.book == 'fanduel'].event_id) == {'g1', 'g3'}
+    monkeypatch.setattr(funcs.requests, 'get', fake_api(events, {g: game(g, '2099-01-01T00:00:00Z', {}) for g in api}, []))
+    assert od.pull_snapshot('close').empty  # Odds API returned nothing at all: no Novig-only file
+    assert od.read_snapshots(pull_sequence='close').empty and not od.read_snapshots(pull_sequence='manual').empty
