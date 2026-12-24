@@ -1,5 +1,7 @@
 -- Calibration by week (threes model)
 -- Predicted vs actual by week from :start_date to :end_date, regular season, DNPs excluded.
+-- Only players with a final main threes line (the close), so players the books don't price are left out.
+-- line_brier_*: Brier of P(over) at each player's own main line, model vs the books' de-vigged close; diff < 0 = model better.
 -- Expects one 10-class PMF (0-9) per player-day; a player-day with any other row count is dropped.
 -- :start_date = 2026-10-01
 WITH pmf AS (
@@ -21,9 +23,14 @@ WITH pmf AS (
     HAVING COUNT(model_prob) = 10
 ),
 scored AS (
-    SELECT p.*, MIN(g.threesMade, 9) AS y, date(p.date, '-6 days', 'weekday 1') AS week
+    SELECT p.*, MIN(g.threesMade, 9) AS y, date(p.date, '-6 days', 'weekday 1') AS week,
+           g.threesMade > l.number AS hit, l.fair_p_last AS book_p,
+           1 - CASE l.number WHEN 0.5 THEN f0 WHEN 1.5 THEN f1 WHEN 2.5 THEN f2 WHEN 3.5 THEN f3 WHEN 4.5 THEN f4
+                             WHEN 5.5 THEN f5 WHEN 6.5 THEN f6 WHEN 7.5 THEN f7 WHEN 8.5 THEN f8 END AS model_p
     FROM pmf p
     JOIN pgames g ON g.player_id = p.player_id AND g.game_date = p.date
+    JOIN playerLines l ON l.game_date = p.date AND l.player_id = p.player_id AND l.stat = 'threes' AND l.side = 'over'
+                      AND l.is_main = 1 AND l.status = 'ok' AND l.is_final = 1
     WHERE g.min > 0
       AND g.game_id LIKE '002%'
 ),
@@ -45,7 +52,10 @@ SELECT week,
        ROUND(AVG(1 - f4), 3) AS pred_over_4_5, ROUND(AVG(y > 4), 3) AS act_over_4_5,
        ROUND(AVG((f0 - (y <= 0)) * (f0 - (y <= 0)) + (f1 - (y <= 1)) * (f1 - (y <= 1)) + (f2 - (y <= 2)) * (f2 - (y <= 2))
                + (f3 - (y <= 3)) * (f3 - (y <= 3)) + (f4 - (y <= 4)) * (f4 - (y <= 4)) + (f5 - (y <= 5)) * (f5 - (y <= 5))
-               + (f6 - (y <= 6)) * (f6 - (y <= 6)) + (f7 - (y <= 7)) * (f7 - (y <= 7)) + (f8 - (y <= 8)) * (f8 - (y <= 8))), 4) AS rps
+               + (f6 - (y <= 6)) * (f6 - (y <= 6)) + (f7 - (y <= 7)) * (f7 - (y <= 7)) + (f8 - (y <= 8)) * (f8 - (y <= 8))), 4) AS rps,
+       ROUND(AVG((model_p - hit) * (model_p - hit)), 4) AS line_brier_model,
+       ROUND(AVG((book_p - hit) * (book_p - hit)), 4) AS line_brier_book,
+       ROUND(AVG((model_p - hit) * (model_p - hit) - (book_p - hit) * (book_p - hit)), 4) AS line_brier_diff
 FROM rows
 GROUP BY week
 ORDER BY week
