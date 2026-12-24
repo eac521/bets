@@ -7,7 +7,6 @@ import datetime as dt
 import altair as alt
 import numpy as np
 import pandas as pd
-import requests
 import streamlit as st
 
 from nba import NBAbase
@@ -76,21 +75,6 @@ def game_log(player_id, date):
            WHERE player_id = ? AND game_date < ? AND min > 0
            ORDER BY game_date DESC'''
     return pd.read_sql(q, db.conn, params=[str(player_id), date])
-
-
-@st.cache_data(ttl=3600)
-def trades():
-    '''Every trade in the NBA's transactions feed (rosters.startDate is the first game date, not the trade date). None if the feed is down.'''
-    try:
-        r = requests.get('https://stats.nba.com/js/data/playermovement/NBA_Player_Movement.json', timeout=5,
-                         headers={'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.nba.com/'})
-        r.raise_for_status()
-        t = pd.DataFrame(r.json()['NBA_Player_Movement']['rows'])
-        t = t[(t.Transaction_Type == 'Trade') & (t.PLAYER_ID > 0)]
-        return pd.DataFrame({'player_id': t.PLAYER_ID.astype(int).astype(str), 'date': t.TRANSACTION_DATE.str[:10],
-                             'to_id': t.TEAM_ID.astype(int).astype(str), 'from_id': t.Additional_Sort.astype(int).astype(str)})
-    except (requests.RequestException, ValueError, KeyError, AttributeError):
-        return None
 
 
 @st.cache_data(ttl=300)
@@ -242,12 +226,10 @@ def render(date, user=None, since=None):
 
     log = game_log(pid, date)
     st.header(name)
-    tr = trades()
-    if tr is None:
-        st.caption("Trade dates unavailable: the NBA transactions feed didn't load.")
-    else:
-        for t in tr[(tr.player_id == pid) & tr.date.between(f'{season_of(date)[:4]}-10-01', date)].sort_values('date').itertuples():
-            st.markdown(f"**Traded {pd.Timestamp(t.date):%b %-d, %Y}**: {TEAM_NAMES.get(t.from_id, '?')} to {TEAM_NAMES.get(t.to_id, '?')}")
+    moves = pd.read_sql('SELECT teamId, startDate FROM rosters WHERE playerId = ? AND seasonYear = ? AND startDate <= ? ORDER BY startDate', db.conn, params=[pid, season_of(date), date])
+    for old, new in zip(moves.itertuples(), moves.iloc[1:].itertuples()):
+        st.markdown(f"**Team change {pd.Timestamp(new.startDate):%b %-d, %Y}**: {TEAM_NAMES[old.teamId]} to {TEAM_NAMES[new.teamId]}",
+                    help='Start date in the rosters table, which can be a day or two after the trade.')
     if log.empty:
         st.info('No games before {}.'.format(date))
         return
