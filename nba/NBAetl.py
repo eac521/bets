@@ -26,37 +26,6 @@ class etl(base):
 		super().__init__()
 
 
-	def reload_player_log(self, game_dates, seasons, qtr=0):
-		'''This output what is the entire df for plyrlogs, can then be inserted if needed
-		Need to have a season to get the
-		'''
-		log = pd.DataFrame()
-		adv = pd.DataFrame()
-		shts = pd.DataFrame()
-		rbs = pd.DataFrame()
-		for season in seasons:
-			reg = PlayerGameLogs(season_nullable=season).get_data_frames()[0]
-			time.sleep(30)
-			aTemp = PlayerGameLogs(season_nullable=season, measure_type_player_game_logs_nullable='Advanced').get_data_frames()[0]
-			log = pd.concat([log, reg])
-			adv = pd.concat([adv, aTemp])
-        
-		logrbs = log.merge(rbs, how='left', on=['PLAYER_ID', 'GAME_ID', 'TEAM_ID', 'GAME_DATE']).fillna(0)
-		logRbsSht = logrbs.merge(shts, how='left', on=['TEAM_ID', 'PLAYER_ID', 'GAME_DATE'])
-		advBskt = adv.merge(fbckt, how='left', on=['PLAYER_ID', 'GAME_ID'])
-		final = logRbsSht.merge(advBskt, how='left', on=['PLAYER_ID', 'GAME_ID'])
-		final['Starter'] = 0
-
-		final.columns = ['player_id', 'team_id', 'game_id', 'game_date', 'min', 'ftm', 'fta', 'reb', 'ast', 'tov',
-						 'stl', 'blk', 'blka', 'pf',
-						 'pfd', 'pts', 'plus_minus', 'dd2', 'td3', 'oreb', 'oreb_contest', 'oreb_chances',
-						 'oreb_chance_defer', 'avg_oreb_dist', 'dreb',
-						 'dreb_contest', 'dreb_chances', 'dreb_chance_defer', 'avg_dreb_dist', 'ra_fgm', 'ra_fga',
-						 'paint_fgm', 'paint_fga', 'mid_fgm',
-						 'mid_fga', 'lc_fgm', 'lc_fga', 'rc_fgm', 'rc_fga', 'abv_fgm', 'abv_fga', 'offensiveRating',
-						 'defensiveRating',
-						 'usagePercentage', 'pace', 'possessions', 'team_first', 'game_first', 'Starter']
-
 	def update_player_log(self, game_dates, seasons=None, insert=True, qtr=0):
 		'''Pull in prior days game log information for each player.
         Will pull in the log, first basket, rebounds and shooting stats for each player, replacing that date's rows.
