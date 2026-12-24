@@ -191,11 +191,15 @@ class etl(base):
 			ORDER BY 1, 2""", self.conn, params=[start, end])
 
 	def find_tracking_gaps(self, start, end):
-		'''Dates between start and end with box scores loaded but no playerTracking rows (tracking often lags the box score).'''
+		'''Dates between start and end with box scores loaded but no playerTracking rows, or with one endpoint's columns
+		(drives, pull-up, catch-shoot, passing, open shots, touches) blank for every player (tracking often lags the box score).'''
 		return pd.read_sql("""
 			SELECT DISTINCT date(game_date) AS d FROM plyrLogs
 			WHERE date(game_date) BETWEEN ? AND ? AND game_id LIKE '002%' AND min > 0
-			  AND date(game_date) NOT IN (SELECT DISTINCT date(game_date) FROM playerTracking WHERE date(game_date) BETWEEN ? AND ?)
+			  AND date(game_date) NOT IN (SELECT date(game_date) FROM playerTracking WHERE date(game_date) BETWEEN ? AND ?
+			                              GROUP BY 1
+			                              HAVING COUNT(drive_fga) > 0 AND COUNT(pullup_fg3a) > 0 AND COUNT(catchshoot_fg3a) > 0
+			                                 AND COUNT(passes) > 0 AND COUNT(Wide_Open_FG3A) > 0 AND COUNT(touches) > 0)
 			ORDER BY 1""", self.conn, params=[start, end, start, end]).d.tolist()
 
 	def find_shots_allowed_gaps(self, start, end):

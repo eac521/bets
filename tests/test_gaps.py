@@ -100,3 +100,13 @@ def test_get_schedule_sets_season(monkeypatch):
     assert len(df) == 2
     assert df.season.notna().all()
     assert (df.season == '2026-27').all()
+
+
+def test_find_tracking_gaps_flags_blank_group():
+    import os
+    e = make_etl()
+    e.conn.execute(open(os.path.join(os.path.dirname(__file__), 'data', 'playerTracking_schema.sql')).read())
+    e.conn.executemany('INSERT INTO plyrLogs VALUES (?,?,?,?)', [('1', '0022600010', '2026-10-30', 30), ('1', '0022600011', '2026-10-31', 30)])
+    e.conn.execute("INSERT INTO playerTracking (player_id, game_date, drive_fga, pullup_fg3a, catchshoot_fg3a, passes, Wide_Open_FG3A, touches) VALUES ('1', '2026-10-30', 4, 2, 3, 40, 1, 60)")
+    e.conn.execute("INSERT INTO playerTracking (player_id, game_date, drive_fga, pullup_fg3a, catchshoot_fg3a, passes, Wide_Open_FG3A, touches) VALUES ('1', '2026-10-31', 4, NULL, NULL, 40, 1, 60)")  # catch-shoot / pull-up not posted
+    assert e.find_tracking_gaps('2026-10-28', '2026-10-31') == ['2026-10-28', '2026-10-29', '2026-10-31']
