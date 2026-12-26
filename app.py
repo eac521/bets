@@ -36,8 +36,8 @@ logger = logging.getLogger(__name__)
 
 # ── Config ──
 USERS = ['EAC', 'larBear']
-PRIMARY = ['FanDuel', 'DraftKings', 'BetMGM']  # best book is always one of these
-SECONDARY = ['Fanatics', 'Novig']  # limited: shown when it beats the best primary price (Novig: exchange, price moves with size)
+PRIMARY = ['FanDuel', 'DraftKings', 'BetMGM', 'Fanatics']  # best book is always one of these
+SECONDARY = ['Novig']  # exchange, price moves with size: kept separate, behind its own Book filter choice
 BOOKS = PRIMARY + SECONDARY
 PREFIX = {v['odds_col']: v['col_prefix'] for v in BOOK_META.values()}
 START_BANKROLL = 1000
@@ -278,7 +278,7 @@ def bets_section(plays, games):
             filtered['free_bet'] = False
             filtered['partial'] = False  # ticked = keep the line in the table after saving
             filtered = filtered[filtered['book_price'].between(odds_range[0], odds_range[1])]  # the price the wager is sized on
-            filtered = filtered[filtered['wager'] > 0]  # no main-book price (Fanatics-only lines) or a $0 Kelly wager
+            filtered = filtered[filtered['wager'] > 0]  # no price at a primary book (Novig-only lines) or a $0 Kelly wager
 
             if filtered.empty:
                 st.success('No open bets with a positive wager (filters applied).')
@@ -299,7 +299,7 @@ def bets_section(plays, games):
                             'number': st.column_config.NumberColumn('Line', format='%.1f'),
                             'held': st.column_config.TextColumn('Held', help='Lines already bet on this player today, with the amount across all books'),
                             'model_line': st.column_config.NumberColumn('Model', format='%d'),
-                            'line': st.column_config.NumberColumn('Best', format='%d', help='Best price across FanDuel, DraftKings and BetMGM, leaving out books already bet on this line'),
+                            'line': st.column_config.NumberColumn('Best', format='%d', help='Best price across FanDuel, DraftKings, BetMGM and Fanatics, leaving out books already bet on this line'),
                             'ev': st.column_config.NumberColumn('EV', format='percent'),
                             'book': st.column_config.SelectboxColumn('Book', options=BOOKS + ['None']),
                             'price': st.column_config.NumberColumn('Price taken', help="Blank = the chosen book's line", format='%d', step=1),
@@ -511,4 +511,4 @@ with bets_tab:
     special_markets(games)
 
 with parlays_tab:
-    parlay_view.render(plays, games, get_preds(MODEL_NAME, run_date, pivot=True), od, active_user, run_date, PRIMARY + ['Novig'])  # no Fanatics for now: limited stakes
+    parlay_view.render(plays, games, get_preds(MODEL_NAME, run_date, pivot=True), od, active_user, run_date, ['FanDuel', 'DraftKings', 'BetMGM', 'Novig'])  # no Fanatics for now: limited stakes
