@@ -21,7 +21,7 @@ from nba.run import data_pull
 
 etl = NBAetl.etl()
 data = NBAdata.data()
-from betting import funcs, odds_live, market
+from betting import funcs, odds_live, market, pikkit
 from betting.constants import books as BOOK_META
 import player_view
 import tracking_view
@@ -44,6 +44,7 @@ START_BANKROLL = 1000
 KEEP_SHARE = .8  # share of profits that goes back into the bankroll
 SEASON_START = '2026-10-01'
 MODEL_NAME = 'threes'
+PARTIAL_DIR = 'nba/data/partials'  # one file per date and user: lines saved with Partial ticked, still open for more
 
 
 st.set_page_config(page_title='NBA Betting Dashboard', layout='wide')
@@ -125,9 +126,9 @@ def create_todays_bets(MODEL_NAME,date=None,value=0,test=False,bankroll=1000):
 
 @st.cache_data(ttl=300)
 def load_current_plays(user, date):
-    """Load bets already placed today so they drop off the active list."""
+    """Load bets already placed today so they drop off the active list (or, for a partial, come off its wager)."""
     query = """
-        SELECT player_id, over_under, number
+        SELECT player_id, over_under, number, bet_book, bet_amount
         FROM bets
         WHERE date = ?
         AND user = ?
@@ -200,20 +201,27 @@ def bets_section(plays, games):
     if plays.empty:
         st.info('No predictions or no lines for today yet. Data may not have been refreshed, or use Refresh Lines.')
     else:
-        # Filter out bets already placed by this user
+        # Filter out bets already placed by this user; a line saved as a partial stays, with its wager net of what is already bet
         open_bets = load_current_plays(active_user, run_date)
+        partial_path = f'{PARTIAL_DIR}/{run_date}_{active_user}.parquet'
+        partial_keys = set(pd.read_parquet(partial_path).itertuples(index=False, name=None)) if os.path.exists(partial_path) else set()
         if not open_bets.empty:
-            placed_keys = set(zip(open_bets['player_id'], open_bets['over_under'], open_bets['number']))  # a new line on a bet player still shows
+            placed_keys = set(zip(open_bets['player_id'], open_bets['over_under'], open_bets['number'])) - partial_keys  # a new line on a bet player still shows
             predictions = plays[
                 ~plays.apply(
                     lambda row: (row['player_id'], row['over_under'], row['number']) in placed_keys,
                     axis=1
                 )
             ]
-            held = open_bets.assign(held=open_bets.over_under.str[0] + open_bets.number.astype(str)).groupby('player_id').held.agg(', '.join).reset_index()
-            predictions = predictions.merge(held, how='left', on='player_id')  # lines already bet on this player, e.g. U0.5
+            line_bet = open_bets.groupby(['player_id', 'over_under', 'number']).bet_amount.sum()  # every book together
+            held = line_bet.reset_index()
+            held = held.assign(held=[f'{s[0]}{n} ${a:.2f}' for s, n, a in zip(held.over_under, held.number, held.bet_amount)]).groupby('player_id').held.agg(', '.join).reset_index()
+            predictions = predictions.merge(held, how='left', on='player_id')  # lines already bet on this player, e.g. U0.5 $7.44
+            predictions['line_bet'] = [line_bet.get(k, 0.0) for k in zip(predictions['player_id'], predictions['over_under'], predictions['number'])]
+            line_books = open_bets.groupby(['player_id', 'over_under', 'number']).bet_book.agg(', '.join)
+            predictions['line_books'] = [line_books.get(k, '') for k in zip(predictions['player_id'], predictions['over_under'], predictions['number'])]
         else:
-            predictions = plays.assign(held=None)
+            predictions = plays.assign(held=None, line_bet=0.0, line_books='')
 
         if predictions.empty:
             st.success('All bets placed for today!')
@@ -232,8 +240,9 @@ def bets_section(plays, games):
                 team_filter = st.selectbox('Team', ['All'] + sorted(predictions['team'].unique().tolist()))
             prim = [b for b in PRIMARY if b in filtered.columns]
             book_cols = [b for b in BOOKS if b in filtered.columns]
-            best_price = filtered[prim].max(axis=1)
-            best_book = filtered[prim].fillna(-100000).idxmax(axis=1).where(best_price.notna())
+            left = filtered[book_cols].mask(pd.DataFrame({b: filtered['line_books'].str.contains(b) for b in book_cols}))  # a partial's leftover goes to a book not bet yet on that line
+            best_price = left[prim].max(axis=1)
+            best_book = left[prim].fillna(-100000).idxmax(axis=1).where(best_price.notna())
             book_filter = st.selectbox('Book', ['All'] + prim + ['Novig'])  # rows where this book has the best price; Novig = lines only Novig posts
             odds_range = st.slider('Odds Range', min_value=-1000, max_value=2000, value=(-200, 1000), step=50)
             if team_filter != 'All':
@@ -251,7 +260,7 @@ def bets_section(plays, games):
             filtered['line'] = best_price
             filtered['book'] = best_book.fillna('None')
             if book_filter == 'Novig':  # lines no other bettable book posts, priced at Novig
-                novig_only = filtered['Novig'].notna() & filtered[[b for b in book_cols if b != 'Novig']].isna().all(axis=1)
+                novig_only = left['Novig'].notna() & filtered[[b for b in book_cols if b != 'Novig']].isna().all(axis=1)
                 filtered = filtered[novig_only].assign(book='Novig', line=filtered['Novig'])
             elif book_filter != 'All':
                 filtered = filtered[filtered['book'] == book_filter]
@@ -262,11 +271,12 @@ def bets_section(plays, games):
                 book_amt = book_amt.mask(at_book, filtered['{}Amount'.format(PREFIX[b])])
                 book_ev = book_ev.mask(at_book, filtered['{}EV'.format(PREFIX[b])])
             filtered['book_price'] = book_price
-            filtered['wager'] = (book_amt.clip(lower=0) / 0.25).round() * 0.25
+            filtered['wager'] = ((book_amt - filtered['line_bet']).clip(lower=0) / 0.25).round() * 0.25
             filtered['ev'] = book_ev
             filtered['price'] = float('nan')  # price actually taken; blank = the chosen book's line
             filtered['boost'] = 0.0  # profit boost %, e.g. 25 for a 25% boost
             filtered['free_bet'] = False
+            filtered['partial'] = False  # ticked = keep the line in the table after saving
             filtered = filtered[filtered['book_price'].between(odds_range[0], odds_range[1])]  # the price the wager is sized on
             filtered = filtered[filtered['wager'] > 0]  # no main-book price (Fanatics-only lines) or a $0 Kelly wager
 
@@ -279,7 +289,7 @@ def bets_section(plays, games):
                     ev_config.update({col: st.column_config.NumberColumn(col, format='dollar') for col in filtered.columns if col.endswith('Amount')})
                     edited = st.data_editor(
                         filtered.style.set_properties(subset=['page'], color='#FAFAFA' if st.context.theme.type == 'dark' else '#31333F'),  # player names as plain text, still clickable
-                        column_order=['bet', 'page', 'team', 'over_under', 'number', 'held', 'model_line', 'line', 'wager', 'ev',
+                        column_order=['bet', 'page', 'team', 'over_under', 'number', 'held', 'model_line', 'line', 'wager', 'partial', 'ev',
                                       'book', 'price', 'boost', 'free_bet'],  # everything else stays in the frame, hidden
                         disabled=['page', 'name', 'team', 'over_under', 'number', 'held', 'model_line', 'book_price', 'line', 'ev'],
                         column_config={
@@ -287,9 +297,9 @@ def bets_section(plays, games):
                             'page': st.column_config.LinkColumn('Player', display_text=r'name=([^&]*)', help='Opens his player page in a new tab'),
                             'over_under': st.column_config.TextColumn('O/U'),
                             'number': st.column_config.NumberColumn('Line', format='%.1f'),
-                            'held': st.column_config.TextColumn('Held', help='Lines already bet on this player today'),
+                            'held': st.column_config.TextColumn('Held', help='Lines already bet on this player today, with the amount across all books'),
                             'model_line': st.column_config.NumberColumn('Model', format='%d'),
-                            'line': st.column_config.NumberColumn('Best', format='%d', help='Best price across FanDuel, DraftKings and BetMGM'),
+                            'line': st.column_config.NumberColumn('Best', format='%d', help='Best price across FanDuel, DraftKings and BetMGM, leaving out books already bet on this line'),
                             'ev': st.column_config.NumberColumn('EV', format='percent'),
                             'book': st.column_config.SelectboxColumn('Book', options=BOOKS + ['None']),
                             'price': st.column_config.NumberColumn('Price taken', help="Blank = the chosen book's line", format='%d', step=1),
@@ -297,7 +307,10 @@ def bets_section(plays, games):
                                                                    help='Profit boost; settlement applies it to the price taken. Leave Price taken at the '
                                                                         "book's price before the boost, or enter the boosted price and leave this at 0: not both"),
                             'free_bet': st.column_config.CheckboxColumn('Free bet'),
-                            'wager': st.column_config.NumberColumn('Wager ($)', min_value=0.0, step=.25, format='$%.2f'),
+                            'wager': st.column_config.NumberColumn('Wager ($)', min_value=0.0, step=.25, format='$%.2f',
+                                                                   help='Kelly at the Best price, less what is already bet on this line'),
+                            'partial': st.column_config.CheckboxColumn('Partial', help='Keep this line in the table after saving, with the wager reduced by what is already bet. '
+                                                                                       'Leave it off on the last bet and the line drops off. To close a line without betting more, save it with a $0 wager'),
                             **ev_config,
                         },
                         width = 'content',
@@ -316,12 +329,18 @@ def bets_section(plays, games):
                                  hide_index=True, width='content')
                 if submitted:
                     selected = edited[edited['bet'] == True]
+                    placed = pd.read_sql('SELECT player_id, over_under, number, bet_book, final_line, bet_amount, COALESCE(boost, 0) AS boost, COALESCE(free_bet, 0) AS free_bet FROM bets '
+                                         'WHERE date = ? AND user = ? AND bet_amount IS NOT NULL', etl.conn, params=[run_date, active_user])
+                    same_bet = selected.reset_index().merge(placed, left_on=['player_id', 'over_under', 'number', 'book'],
+                                                            right_on=['player_id', 'over_under', 'number', 'bet_book'], suffixes=('', '_old')).set_index('index')
                     if selected.empty:
                         st.warning('No bets selected.')
                     elif (selected['book'] == 'None').any():
                         st.error('Select a book for all checked bets.')
                     elif selected.apply(lambda r: pd.isna(r['price']) and pd.isna(r.get(r['book'])), axis=1).any():
                         st.error("Enter the price taken where the chosen book has no line.")
+                    elif (same_bet['free_bet'].fillna(False).astype(int) != same_bet['free_bet_old'])[same_bet['wager'] > 0].any():
+                        st.error("A free bet and a cash bet on the same line at the same book can't be combined into one row.")
                     else:
                         bet_date = run_date
                         save_df = pd.DataFrame({
@@ -336,8 +355,20 @@ def bets_section(plays, games):
                             'user': active_user,
                             'boost': (selected['boost'].fillna(0) / 100).values,
                             'free_bet': selected['free_bet'].fillna(False).astype(int).values,
-                        })
+                        }, index=selected.index)
+                        for i, old in same_bet.iterrows():  # bets holds one row per line and book: stakes add, price = what pays the same in total (as in the Pikkit reconcile)
+                            new = save_df.loc[i]
+                            if new.bet_amount > 0:
+                                total = old.bet_amount + new.bet_amount
+                                win = (old.bet_amount * (market.decimal(old.final_line) - 1) * (1 + old.boost_old)
+                                       + new.bet_amount * (market.decimal(new.final_line) - 1) * (1 + new.boost))
+                                save_df.loc[i, ['final_line', 'bet_amount', 'boost']] = [pikkit.american(1 + win / total), round(total, 2), 0.0]
+                        save_df = save_df[(selected['wager'] > 0) | (selected['line_bet'] == 0)]  # $0 on a line already bet only closes it
                         etl.insert_data(save_df, 'bets')
+                        keys = list(zip(selected['player_id'], selected['over_under'], selected['number'].astype(float)))
+                        still_open = (partial_keys - set(keys)) | {k for k, p in zip(keys, selected['partial']) if p}
+                        os.makedirs(PARTIAL_DIR, exist_ok=True)
+                        pd.DataFrame(sorted(still_open), columns=['player_id', 'over_under', 'number']).to_parquet(partial_path, index=False)
                         load_current_plays.clear()
                         create_todays_bets.clear()
                         load_bankroll.clear()
