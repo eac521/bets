@@ -1,11 +1,11 @@
 # Bookmakers pulled from The Odds API, keyed by API bookmaker key.
-# role: primary = best book is chosen between these (no limits)
-#       secondary = bettable, shown when it beats the primaries (limited stakes)
+# role: primary = best book is chosen between these
+#       secondary = bettable, shown as an extra, never the best book
 #       info = pulled for pricing / consensus only, never recommended
 # Every group of 10 bookmakers is billed as one region: an 11th book doubles every call.
 # Same 10 books as the historical backfill (HIST_BOOKS in nba/NBAodds.py), so live and historical prices stack.
 books = {
-    'draftkings': {'col_prefix': 'DraftKings', 'odds_col': 'DraftKings', 'role': 'primary'},
+    'draftkings': {'col_prefix': 'DraftKings', 'odds_col': 'DraftKings', 'role': 'secondary'},
     'fanduel': {'col_prefix': 'FanDuel', 'odds_col': 'FanDuel', 'role': 'primary'},
     'betmgm': {'col_prefix': 'BetMgm', 'odds_col': 'BetMGM', 'role': 'primary'},
     'fanatics': {'col_prefix': 'fanatics', 'odds_col': 'Fanatics', 'role': 'secondary'},
@@ -14,7 +14,7 @@ books = {
     'pinnacle': {'col_prefix': 'Pinnacle', 'odds_col': 'Pinnacle', 'role': 'info'},
     'kalshi': {'col_prefix': 'Kalshi', 'odds_col': 'Kalshi', 'role': 'info'},
     'betrivers': {'col_prefix': 'BetRivers', 'odds_col': 'BetRivers', 'role': 'info'},
-    'novig': {'col_prefix': 'Novig', 'odds_col': 'Novig', 'role': 'secondary'},
+    'novig': {'col_prefix': 'Novig', 'odds_col': 'Novig', 'role': 'primary'},
 }
 assert len(books) <= 10, 'An 11th bookmaker doubles the cost of every odds call'
 
