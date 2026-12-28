@@ -6,8 +6,11 @@ The Odds API dropped Novig on Dec 21 2026; when this pull returns rows they repl
 Uses Novig's public catalog (no key, no account; throttled per IP, cached 10 seconds).
 
 Price = what you'd pay taking the best resting order, fee included: ask = 1 - the other side's best bid, cost per $1
-contract = ask + fee * ask * (1 - ask), American from the payout multiple 1 / cost (stake included, as the Novig app shows).
+of payout = ask + fee * ask * (1 - ask), American from the payout multiple 1 / cost (stake included, as the Novig app shows).
 The fee coefficient is read from each market's preGame rate (0.03 for NBA props in Dec 2026).
+
+avail_usd = dollars you can stake at that price, fee included: contracts resting on the other side's best bid x cost.
+Novig contracts pay 1 cent each (docs.novig.com, orders), so qty 10,000 at a 0.40 cost is $40. Other books have no avail_usd.
 '''
 import logging
 
@@ -64,6 +67,7 @@ def snapshot(events, pull_sequence, snapshot_ts):
         for m in markets:
             e = match.get(m['eventId'])
             bids = {o['side']: float(o['bid']['price']) for o in m.get('outcomes', []) if o.get('bid')}
+            qty = {o['side']: o['bid'].get('qty') for o in m.get('outcomes', []) if o.get('bid')}  # contracts resting at the best bid
             # the public catalog names the player only in the description: 'Tyrese Maxey 3.5 THREE_POINTERS_MADE'
             player, tail, _ = m['description'].rpartition(' {} {}'.format(m.get('strike'), m['marketType']))
             if e is None or not tail or m['status'] != 'OPEN':
@@ -75,12 +79,15 @@ def snapshot(events, pull_sequence, snapshot_ts):
                 if o['side'] not in SIDES or not other:
                     continue
                 ask = 1 - bids[other[0]]
+                cost = ask + fee * ask * (1 - ask)
+                contracts = qty[other[0]]
                 rows.append({'event_id': e['id'], 'game_date': commence.strftime('%Y-%m-%d'), 'commence_time_et': commence.tz_localize(None),
                              'home_team': e.get('home_team'), 'away_team': e.get('away_team'),
                              'pull_sequence': pull_sequence, 'snapshot_ts': snapshot_ts.tz_localize(None),
                              'book': 'novig', 'market': MARKET_TYPES[m['marketType']], 'player_name': player,
                              'side': SIDES[o['side']], 'line': float(m['strike']),
-                             'price': american(ask + fee * ask * (1 - ask)), 'last_update': snapshot_ts.tz_localize(None)})
+                             'price': american(cost), 'last_update': snapshot_ts.tz_localize(None),
+                             'avail_usd': float('nan') if contracts is None else round(contracts * .01 * cost, 2)})
         df = pd.DataFrame(rows)
         if not df.empty:
             df['price'] = df['price'].astype('Int64')

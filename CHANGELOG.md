@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Novig's own pull saves `avail_usd` in the live snapshot files: dollars you can stake at each Novig price, fee included (blank for the other books). Not in the database or the app
 - Bets and Parlays tabs: prices are matched to player_id before the best price is picked, so a player the books spell two ways is one row with every book on it
 - Bets and Parlays tabs: the best book is Novig, FanDuel or BetMGM. DraftKings and Fanatics are extras: each has a **Book** filter choice for its +EV lines that are not +EV at any of the three, and **All book prices** shows DraftKings in green when it beats all three. On Parlays, DraftKings keeps its own list (and the player stack)
 - Bets tab: **Partial** checkbox next to **Wager**: a line saved with it ticked stays in the table, priced at the best book not bet yet on that line, with the wager = Kelly at that price minus what is already bet on it across all books; saved without it, the line drops off as before (a $0 wager closes a partial without another bet). **Held** shows the amounts. A second bet on the same line at the same book adds to the `bets` row (price = what pays the same in total, as in the Pikkit reconcile) instead of replacing it. Open partials are kept in `nba/data/partials/{date}_{user}.parquet`; no database change
