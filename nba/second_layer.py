@@ -1,7 +1,9 @@
 '''Second layer: who is playing tonight, and what it does to each player's threes.
 Functions by notebook section. Rule: df (player_games) is never modified; every function returns a new frame.'''
 import os
+import re
 import sqlite3
+import unicodedata
 
 import numpy as np
 import pandas as pd
@@ -633,3 +635,81 @@ def dispersion_by_situation(df, x, preds, sp=None, halflife=6):
         out[f'{c}_vs_quiet'] = out[c] / out.index.get_level_values('tier').map(quiet[c]).to_numpy()
     order = ['quiet', 'shooter out', 'non-shooter out', 'shooter back']
     return out.reindex(pd.MultiIndex.from_product([TIER_LABELS, order], names=['tier', 'situation'])).dropna(how='all')
+
+
+# ---------- 7. Bet-time layer (ported from second_layer_final.ipynb: cells 40, 48, 50, 54; same logic, globals now arguments) ----------
+LR_STATS = ['Out', 'Doubtful', 'Questionable', 'Probable', 'Available', 'team not submitted']   # reference: not listed
+
+
+def tilt(P, X, beta, gamma):
+    '''log p'_k = log p_k + k * (X beta) + gamma * k^2 - log normalizer, k = 0..P.shape[1] - 1. (cell 40)'''
+    K = np.arange(P.shape[1])
+    eta = X @ beta if X.shape[1] else np.zeros(len(P))
+    lw = np.log(np.clip(P, 1e-300, None)) + np.outer(eta, K) + gamma * K ** 2
+    lw -= lw.max(axis=1, keepdims=True)
+    W = np.exp(lw)
+    return W / W.sum(axis=1, keepdims=True)
+
+
+def norm_name(s):
+    '''Name key for matching the injury report to the players table. (cell 48)'''
+    s = unicodedata.normalize('NFKD', str(s)).encode('ascii', 'ignore').decode()
+    if ',' in s:
+        last, first = s.split(',', 1)
+        s = f'{first} {last}'
+    s = re.sub(r'[^a-z ]', '', s.lower())
+    return ' '.join(w for w in s.split() if w not in {'jr', 'sr', 'ii', 'iii', 'iv', 'v'})
+
+
+def carry_forward(state):
+    '''1 when he missed the previous team game of the stint; a stint starting after the team's first game starts at 1. (cell 46)'''
+    s = state.sort_values(['player_id', 'team_id', 'stint', 'tgn'])
+    prev = s.groupby(['player_id', 'team_id', 'stint']).absent.shift(1)
+    return prev.where(prev.notna(), (s.tgn > 0).astype(float)).reindex(state.index)
+
+
+def report_status(grid, rep):
+    '''Status st of every teammate row (grid: game_id, team_id, player_id, nm) on one report
+    (rep: game_id, team_id, nm, status, unsubmitted). (cell 54, status_frame, for a single report)'''
+    submitted = rep[~rep.unsubmitted].groupby(['game_id', 'team_id']).size().rename('n_listed').reset_index()
+    unsub = rep[rep.unsubmitted][['game_id', 'team_id']].drop_duplicates().assign(unsub=True)
+    lst = rep[~rep.unsubmitted][['game_id', 'team_id', 'nm', 'status']].drop_duplicates(['game_id', 'team_id', 'nm'])
+    x = grid.merge(lst, on=['game_id', 'team_id', 'nm'], how='left')
+    x = x.merge(submitted, on=['game_id', 'team_id'], how='left').merge(unsub, on=['game_id', 'team_id'], how='left')
+    x['st'] = np.select([x.status.notna(), x.unsub.eq(True) & x.n_listed.isna()], [x.status, 'team not submitted'], 'not listed')
+    return x
+
+
+def lr_X(d):
+    '''Inputs of the P(plays) logistic, in the frozen coefficient order. (cell 50)'''
+    X = pd.DataFrame({f'st_{s}': (d.st == s).astype(float) for s in LR_STATS}, index=d.index)
+    X['missed_prev'] = d.missed_prev
+    X['A'] = d.A
+    X['log_share'] = np.log(d.sh + 0.01)
+    X['not_listed_x_A'] = (d.st == 'not listed') * d.A
+    return X
+
+
+def d3pa_bettime(stt, priced, e):
+    '''d3pa from expected absences e (one per stt row: game_id, team_id, player_id, sh, A) for the priced players
+    (game_id, team_id, player_id, s3, team_fg3a_ewm), each taken as playing. (cells 50 and 54, prep38 + core38)'''
+    stt = stt.reset_index(drop=True)
+    key, uniq = pd.factorize(stt.game_id + '_' + stt.team_id)
+    pk = pd.Index(uniq).get_indexer(priced.game_id + '_' + priced.team_id)
+    own = pd.MultiIndex.from_frame(stt[['game_id', 'team_id', 'player_id']]).get_indexer(
+        pd.MultiIndex.from_frame(priced[['game_id', 'team_id', 'player_id']]))
+    sh, A = stt.sh.to_numpy(), stt.A.to_numpy()
+    gap, q = sh * (e - A), 1 - e
+    T = {n: np.bincount(key, v, minlength=len(uniq)) for n, v in
+         [('gap', gap), ('pos', gap.clip(min=0)), ('neg', gap.clip(max=0)), ('w', q * np.sqrt(sh)), ('ws', q * sh)]}
+    tk = lambda n: np.where(pk >= 0, T[n][pk.clip(min=0)], 0.0)
+    ow = lambda v, fill: np.where(own >= 0, v[own.clip(min=0)], fill)
+    g_o, q_o, sh_o, A_o = ow(gap, 0.0), ow(q, 1.0), ow(sh, 0.0), ow(A, 0.0)
+    s3, tf = priced.s3.to_numpy(), priced.team_fg3a_ewm.to_numpy()
+    o_pos = (tk('pos') - g_o.clip(min=0)).clip(max=0.6)
+    o_neg = (tk('neg') - g_o.clip(max=0)).clip(min=-0.6)
+    net = tk('gap') - g_o + sh_o * (0 - A_o)
+    W = tk('w') - q_o * np.sqrt(sh_o) + np.sqrt(s3)
+    Ss = tk('ws') - q_o * sh_o + s3
+    alloc = s3 + o_pos * np.sqrt(s3) / W + o_neg * s3 / Ss
+    return tf * (1 - 0.11 * net) * alloc - tf * s3                       # NaN (no share yet) stays NaN; the notebook set it to 0
