@@ -1,0 +1,75 @@
+{
+  "name": "threes second layer v1 (H1, shot share only, 11:30)",
+  "source_commit": "e8f056f",
+  "source_notebook": "Notebooks/second_layer_final.ipynb, section 4.2",
+  "snapshot": "11:30 ET injury report",
+  "training_seasons": [
+    "2023-24",
+    "2024-25",
+    "2025-26"
+  ],
+  "base_model": "Set B leave-one-season-out bases for training; live 2026-27Run MNLogit for scoring",
+  "tilt": {
+    "form": "log p'_k = log p_k + beta * z * k - log normaliser, k = 0..y_cap",
+    "beta": 0.18709638507697735,
+    "beta_se_cluster_date": 0.019963665649992843,
+    "widen_k2": false,
+    "z": "(d3pa_1130 - centre) / Var(base PMF)",
+    "centre": 0.04972545436801602,
+    "fit_rows": 50105,
+    "y_cap": 9
+  },
+  "p_plays": {
+    "model": "sklearn LogisticRegression(C=1e4, max_iter=5000), P(plays); e = 1 - P(plays)",
+    "intercept": 3.555371221272921,
+    "features": [
+      "st_Out",
+      "st_Doubtful",
+      "st_Questionable",
+      "st_Probable",
+      "st_Available",
+      "st_team not submitted",
+      "missed_prev",
+      "A",
+      "log_share",
+      "not_listed_x_A"
+    ],
+    "coef": [
+      -5.928940412374847,
+      -4.731427519346552,
+      -1.338210773755386,
+      0.4712054430822026,
+      0.10043567050017825,
+      -1.2375016800762602,
+      -1.8101388780388774,
+      -2.091594727042287,
+      0.12157563217043633,
+      -1.6933152257444686
+    ],
+    "feature_defs": {
+      "st_<status>": "latest report status at or before 11:30 (tip earlier: latest report before tip; none: carry-forward), reference = not listed",
+      "missed_prev": "missed the previous team game",
+      "A": "absence state",
+      "log_share": "ln(sh + 0.01), sh = latest 3PA share EWMA before tonight",
+      "not_listed_x_A": "(status == not listed) * A"
+    },
+    "fit_rows": 155387
+  },
+  "d3pa": {
+    "share_halflife_games": 6,
+    "share_min_periods": 3,
+    "share": "sum-over-sum EWMA of player 3PA / team 3PA in games played, through previous game",
+    "team_3pa_halflife_games": 10,
+    "team_3pa_min_periods": 3,
+    "absence_halflife_games": 6,
+    "absence_alpha": 0.10910128185966073,
+    "stint_tail_games": 24,
+    "stint_rule": "new stint when he has played for another team in between; arrival starts A = 1; stint runs 4 halflives (24 team games) past last appearance",
+    "gap_cap": 0.6,
+    "team_slope": -0.11,
+    "allocation": "sqrt-share split for positive gaps, proportional to share for negative gaps",
+    "formula": "pred3PA = team3PA_ewm * (1 - 0.11 * net) * (s3 + o_pos*sqrt(s3)/W + o_neg*s3/S); d3pa = pred3PA - team3PA_ewm*s3; W = sum_{j!=i} (1-e_j) sqrt(sh_j) + sqrt(s3); S = sum_{j!=i} (1-e_j) sh_j + s3; gap_j = sh_j (e_j - A_j); o_pos = min(sum pos gaps, .6); o_neg = max(sum neg gaps, -.6); net = sum_{j!=i} gap_j - sh_i A_i"
+  },
+  "bettable": "pregame 3PA EWMA (halflife 6, min 3) >= 1.5",
+  "bettable_cutoff": 1.5
+}

@@ -154,6 +154,11 @@ def run_pipeline(model_name, run_date=None):
             odds_live.pull_open(od)
         except Exception:
             logger.exception('Open odds pull failed')
+        if model_name == 'threes' and dt.datetime.now().strftime('%H:%M') >= '11:30':
+            try:  # second-layer shadow (11:30 injury report), parquet only; own process, so an error or a hang can't reach this run
+                subprocess.run([sys.executable, '-m', 'nba.second_layer_shadow'], timeout=300, check=True)
+            except Exception:
+                logger.exception('Second-layer shadow failed')
 
 
 if __name__ == '__main__':
