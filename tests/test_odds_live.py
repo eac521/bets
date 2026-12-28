@@ -99,6 +99,20 @@ def test_best_prices_uses_each_games_latest_snapshot(od):
     assert odf.loc[odf.name == 'Jalen Green', 'as_of'].item() == pd.Timestamp('2026-10-24 09:00')
 
 
+def test_latest_odds_joins_two_spellings_of_one_player(od, monkeypatch):
+    g = game('e1', '2026-10-24T23:30:00Z', {
+        'novig': {'player_threes': [outcome('Over', 'Wendell Carter', 150, 1.5)]},
+        'fanduel': {'player_threes': [outcome('Over', 'Wendell Carter Jr', 140, 1.5), outcome('Over', 'Not Mapped', 120, 1.5)]}})
+    monkeypatch.setattr(od, 'read_snapshots', lambda date: snap(od, g, 'open', '2026-10-24 09:00'))
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE player_alias (player_name TEXT, player_id TEXT)')
+    conn.executemany('INSERT INTO player_alias VALUES (?, ?)', [('Wendell Carter', '1628976'), ('Wendell Carter Jr', '1628976')])
+    odf = od.latest_odds('threes', '2026-10-24', conn)
+    assert odf[['player_id', 'Novig', 'FanDuel']].values.tolist() == [['1628976', 150, 140]]
+    monkeypatch.setattr(od, 'read_snapshots', lambda date: pd.DataFrame())
+    assert od.latest_odds('threes', '2026-10-24', conn).empty
+
+
 def fake_api(events, odds_by_id, calls, bulk=()):
     class R:
         def __init__(self, body):
