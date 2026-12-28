@@ -1,5 +1,6 @@
 import json
 import requests
+import urllib3
 import re
 import os
 import glob
@@ -18,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from betting import novig
 logger = logging.getLogger(__name__)
 ET = ZoneInfo('America/New_York')
+for _err in (requests.RequestException, urllib3.exceptions.HTTPError):  # request errors carry the full url: hide the api key in logs and tracebacks
+    _err.__str__ = lambda self, text=_err.__str__: re.sub(r'apiKey=[^&\s]+', 'apiKey=***', text(self))
 '''
 Creating general betting functions that will be shared between NFL and NBA
 '''

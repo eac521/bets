@@ -33,6 +33,7 @@ import pandas as pd
 import requests
 from nba_api.stats.static import teams as static_teams
 
+import betting  # hides the api key in request errors (betting/funcs.py)
 from .NBAbase import base
 from .NBAdata import data
 from .constants import _BASE_DIR
