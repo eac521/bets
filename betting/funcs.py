@@ -197,8 +197,10 @@ class odds():
     def latest_odds(self, market, date, conn):
         '''Current prices for a model's markets from today's snapshots (no API call), keyed by player_id through
         player_alias like playerLines (book spellings such as "Tristan da Silva" differ from players.name).'''
-        odf = self.best_prices(self.read_snapshots(date), self.market_vars[market]['markets'].split(','))
-        return odf.merge(pd.read_sql('SELECT player_name AS name, player_id FROM player_alias', conn), on='name').drop(columns='name')
+        snap = self.read_snapshots(date)
+        if not snap.empty:  # player_id before best_prices groups: two spellings of one player are one row
+            snap['player_name'] = snap.player_name.map(dict(conn.execute('SELECT player_name, player_id FROM player_alias').fetchall()))
+        return self.best_prices(snap, self.market_vars[market]['markets'].split(',')).rename(columns={'name': 'player_id'})
 
     @staticmethod
     def settle_bets(conn, user, since):
