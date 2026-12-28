@@ -90,7 +90,8 @@ def outcomes(con, start=SEASON_START, end='9999', history_days=400):
     '''
     lo = (pd.Timestamp(start) - pd.Timedelta(days=history_days)).strftime('%Y-%m-%d')
     L = pd.read_sql("""SELECT player_id, team_id, game_id, game_date AS date, min, Starter AS started,
-                              lc_fga + rc_fga + abv_fga AS fg3a, lc_fgm + rc_fgm + abv_fgm AS fg3m
+                              COALESCE(lc_fga, 0) + COALESCE(rc_fga, 0) + COALESCE(abv_fga, 0) AS fg3a,
+                              COALESCE(lc_fgm, 0) + COALESCE(rc_fgm, 0) + COALESCE(abv_fgm, 0) AS fg3m  -- blank zone = no attempts there (as in betting/funcs.py)
                        FROM plyrLogs WHERE game_date BETWEEN ? AND ? AND game_id LIKE '002%' AND min > 0""",
                     con, params=[lo, end])
     L[['player_id', 'team_id']] = L[['player_id', 'team_id']].astype(str)
