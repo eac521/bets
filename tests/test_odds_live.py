@@ -2,8 +2,10 @@ import json
 import os
 import sqlite3
 import datetime as dt
+import traceback
 import pandas as pd
 import pytest
+import requests
 
 from betting import funcs
 from betting.constants import books, live_markets
@@ -314,3 +316,19 @@ def test_novig_only_games_are_not_saved(od, monkeypatch):
     monkeypatch.setattr(funcs.requests, 'get', fake_api(events, {g: game(g, '2099-01-01T00:00:00Z', {}) for g in api}, []))
     assert od.pull_snapshot('close').empty  # Odds API returned nothing at all: no Novig-only file
     assert od.read_snapshots(pull_sequence='close').empty and not od.read_snapshots(pull_sequence='manual').empty
+
+
+@pytest.mark.parametrize('fail', ['status', 'connection'])
+def test_api_key_hidden_in_request_errors(fail):
+    '''A failed pull logs its full traceback, and both the requests and urllib3 errors in it hold the url'''
+    key = 'x' * 32
+    with pytest.raises(requests.RequestException) as e:
+        if fail == 'status':
+            r = requests.Response()
+            r.status_code, r.url = 502, f'https://api.the-odds-api.com/v4/x?apiKey={key}&date=1'
+            r.raise_for_status()
+        s = requests.Session()
+        s.trust_env = False
+        s.get('http://127.0.0.1:1/v4/x', params={'apiKey': key, 'date': '1'})
+    text = ''.join(traceback.format_exception(e.type, e.value, e.tb))
+    assert key not in text and 'apiKey=***&date=1' in text
