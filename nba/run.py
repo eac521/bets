@@ -159,6 +159,10 @@ def run_pipeline(model_name, run_date=None):
                 subprocess.run([sys.executable, '-m', 'nba.second_layer_shadow'], timeout=300, check=True)
             except Exception:
                 logger.exception('Second-layer shadow failed')
+            try:  # base-model shadow (attempts residual, shot share), parquet only; own process, as above
+                subprocess.run([sys.executable, '-m', 'nba.base_shadow'], timeout=120, check=True)
+            except Exception:
+                logger.exception('Base-model shadow failed')
 
 
 if __name__ == '__main__':
