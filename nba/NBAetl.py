@@ -61,7 +61,8 @@ class etl(base):
 			adv = pd.DataFrame(columns=['GAME_ID', 'PLAYER_ID', 'offensiveRating', 'defensiveRating', 'usagePercentage', 'pace', 'possessions', 'Starter']).astype({'GAME_ID': log.GAME_ID.dtype, 'PLAYER_ID': log.PLAYER_ID.dtype})
 		time.sleep(np.random.randint(1, 15))
 		shts = self.tracking_shot_spots(game_dates)
-		logrbs = log.merge(rbs, how='left', on=['PLAYER_ID', 'GAME_ID', 'TEAM_ID', 'GAME_DATE']).fillna(0)
+		logrbs = log.fillna(0).merge(rbs, how='left', on=['PLAYER_ID', 'GAME_ID', 'TEAM_ID', 'GAME_DATE'])  # no rebound pull = blank, not 0
+		logrbs = logrbs.mask(logrbs.REB == 0, logrbs.fillna(0))  # NBA.com leaves out players with no rebounds, so theirs are true 0s
 		logRbsSht = logrbs.merge(shts.drop(columns='TEAM_ID'), how='left', on=['PLAYER_ID', 'GAME_DATE'])  # not on team: the dashboard can list a traded player under his later team
 		final = logRbsSht.merge(adv, how='left', on=['PLAYER_ID', 'GAME_ID']).merge(bskt, how='left', on=['PLAYER_ID', 'GAME_ID'])
 		final.columns = ['player_id', 'team_id', 'game_id', 'game_date', 'min', 'ftm', 'fta', 'reb', 'ast', 'tov',
@@ -253,7 +254,7 @@ class etl(base):
 			'DREB','DREB_CONTEST','DREB_CHANCES','DREB_CHANCE_DEFER','AVG_DREB_DIST']
 		rbs = LeagueDashPtStats(pt_measure_type='Rebounding',player_or_team='Player',
 			date_from_nullable = minDate,
-			date_to_nullable = maxDate,timeout=60
+			date_to_nullable = maxDate,season = self.derive_season(minDate),timeout=60  # defaults to the current season, so past dates came back empty
 		).get_data_frames()[0][rbsCols]
 		final = rbs.merge(games ,how='left',on=['TEAM_ID'])
 		
