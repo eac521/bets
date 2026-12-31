@@ -79,7 +79,7 @@ def test_statuses(tmp_path):
 
 def test_no_or_late_report_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setenv('NBA_DB_PATH', make_db(tmp_path / 'a.db'))
-    monkeypatch.setattr(ss, 'get_report', lambda d: (None, 'no report'))
+    monkeypatch.setattr(ss, 'get_report', lambda d, at: (None, 'no report'))
     assert ss.run_shadow(DATE, out_dir=str(tmp_path / 'out')) is None
     assert not (tmp_path / 'out').exists()
 
@@ -90,9 +90,37 @@ def test_get_report_refuses_missing_late_or_failed(monkeypatch, result):
     assert ss.get_report(DATE)[0] is None
 
 
+def test_get_report_at_0530_uses_that_hours_report(tmp_path, monkeypatch):
+    p = tmp_path / 'r.parquet'
+    report().to_parquet(p)
+    monkeypatch.setattr(ss.ir, 'report_path', lambda *a: str(p))
+    for ts, ok in [(datetime(2026, 11, 20, 5, 15), True), (datetime(2026, 11, 20, 4, 45), False)]:
+        targets = []
+        monkeypatch.setattr(ss.ir, 'resolve', lambda season, target, *a, **k: (targets.append(target), (ts, 'ok'))[1])
+        got = ss.get_report(DATE, '05:30')[0]
+        assert targets == [datetime(2026, 11, 20, 5, 30)] and got == (ts if ok else None)
+
+
+def test_0530_and_1130_files_are_separate(tmp_path, monkeypatch):
+    monkeypatch.setenv('NBA_DB_PATH', make_db(tmp_path / 'a.db'))
+    monkeypatch.setattr(ss, 'OUT_DIR', str(tmp_path / 'threes_second_layer'))
+    monkeypatch.setattr(ss, 'get_report', lambda d, at: (datetime.strptime(f'{d} {at}', '%Y-%m-%d %H:%M'), report()))
+    early = ss.run_shadow(DATE, at='05:30')
+    conn = sqlite3.connect(tmp_path / 'a.db')                            # the 11:30 run replaces the predictions
+    conn.execute("UPDATE predictions SET model_prob = CASE number WHEN 0 THEN 0.55 ELSE 0.05 END WHERE player_id = 'p1'")
+    conn.commit()
+    conn.close()
+    late = ss.run_shadow(DATE)
+    assert early == str(tmp_path / 'threes_second_layer_0530' / f'{DATE}.parquet') and late == str(tmp_path / 'threes_second_layer' / f'{DATE}.parquet')
+    e, l = pd.read_parquet(early), pd.read_parquet(late)
+    assert e.columns.tolist() == l.columns.tolist() and np.allclose(e.base_prob[e.player_id == 'p1'], .1)
+    assert e.report_ts.dt.hour.eq(5).all() and l.report_ts.dt.hour.eq(11).all()
+    assert e.model_version.eq(params()['name'] + ', run on the 05:30 report').all() and l.model_version.eq(params()['name']).all()
+
+
 def test_file_format_and_no_silent_overwrite(tmp_path, monkeypatch):
     monkeypatch.setenv('NBA_DB_PATH', make_db(tmp_path / 'a.db'))
-    monkeypatch.setattr(ss, 'get_report', lambda d: (datetime(2026, 11, 20, 11, 30), report()))
+    monkeypatch.setattr(ss, 'get_report', lambda d, at: (datetime(2026, 11, 20, 11, 30), report()))
     path = ss.run_shadow(DATE, out_dir=str(tmp_path))
     d = pd.read_parquet(path)
     assert d.columns[:5].tolist() == ['market', 'player_id', 'date', 'number', 'model_prob'] and len(d) == 20

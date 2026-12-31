@@ -3,9 +3,12 @@ Second-layer shadow for threes: tilts the live model's stored PMF for who is exp
 injury report and the frozen v1 parameters (nba/data/model/2026-27Run/second_layer_v1.json). Nothing bets on it.
 Reads the database read-only; writes nba/data/shadow/threes_second_layer/{date}.parquet in the predictions table's long
 format (market, player_id, date, number, model_prob = tilted) plus base_prob, d3pa, z, report_ts and model_version.
-An existing file is never replaced without --overwrite. No report within MAX_AGE of 11:30: logs it and writes nothing.
+An existing file is never replaced without --overwrite. No report within MAX_AGE of the run's time: logs it and writes nothing.
+The 5:30 run (--at 05:30) uses the 5:30 report and the 5:30 predictions, which the 11:30 run then replaces in the table, so
+its base_prob is the only copy. It writes to threes_second_layer_0530, and model_version says P(plays) was fit on 11:30 reports.
 
     python -m nba.second_layer_shadow                       # today, after the 11:30 run
+    python -m nba.second_layer_shadow --at 05:30            # today, after the 5:30 run
     python -m nba.second_layer_shadow --date 2026-12-27     # an earlier date (created_at shows it was a backfill)
 '''
 import argparse
@@ -28,18 +31,18 @@ OUT_DIR = os.path.join(_BASE_DIR, 'data', 'shadow', MARKET)
 MAX_AGE = dt.timedelta(minutes=30)
 
 
-def get_report(date):
-    '''Latest report published by 11:30 ET on the date. Output: (report_ts, rows for that date), or (None, reason).'''
+def get_report(date, at='11:30'):
+    '''Latest report published by `at` (ET) on the date. Output: (report_ts, rows for that date), or (None, reason).'''
     from injury_view import ensure_java, season_of
-    target = dt.datetime.strptime(f'{date} 11:30', '%Y-%m-%d %H:%M')
+    target = dt.datetime.strptime(f'{date} {at}', '%Y-%m-%d %H:%M')
     if dt.datetime.now() < target:                                       # the mini runs on ET
-        return None, 'the 11:30 report is not out yet'
+        return None, f'the {at} report is not out yet'
     ensure_java()
     ts, state = ir.resolve(season_of(date), target, {}, pause=(0, 0))
     if state != 'ok':
         return None, f'no report ({state})'
     if target - ts > MAX_AGE:
-        return None, f'latest report is {ts:%H:%M}, more than {MAX_AGE} before 11:30'
+        return None, f'latest report is {ts:%H:%M}, more than {MAX_AGE} before {at}'
     rep = pd.read_parquet(ir.report_path(season_of(date), ts))
     rep = rep[rep.game_date == date]
     return (ts, rep) if len(rep) else (None, f'the {ts:%H:%M} report has no rows for {date}')
@@ -96,10 +99,11 @@ def layer(conn, date, rep, players, params):
     return out.merge(stt[['player_id', 'team_id', 'st']], on=['player_id', 'team_id'], how='left'), stt
 
 
-def run_shadow(date=None, overwrite=False, out_dir=OUT_DIR):
+def run_shadow(date=None, overwrite=False, out_dir=None, at='11:30'):
     '''Writes the date's shadow file. Output: its path, or None when nothing was written (the log says why).'''
     date = date or dt.date.today().strftime('%Y-%m-%d')
-    path = os.path.join(out_dir, f'{date}.parquet')
+    early = at != '11:30'
+    path = os.path.join(out_dir or OUT_DIR + ('_0530' if early else ''), f'{date}.parquet')
     if os.path.exists(path) and not overwrite:
         return logger.warning(f'{date}: {path} already exists, left as is (--overwrite replaces it)')
     with open(PARAMS) as f:
@@ -111,7 +115,7 @@ def run_shadow(date=None, overwrite=False, out_dir=OUT_DIR):
     full = base.dropna(how='all')                                        # the live run stores nulls for players with no 3PA history
     assert base.columns.tolist() == list(range(params['tilt']['y_cap'] + 1)) and (full.sum(axis=1, skipna=False) - 1).abs().max() < 1e-4, \
         'live PMF is not a full 0 to 9+'
-    report_ts, rep = get_report(date)
+    report_ts, rep = get_report(date, at)
     if report_ts is None:
         return logger.warning(f'{date}: {rep}, nothing written')
 
@@ -126,8 +130,8 @@ def run_shadow(date=None, overwrite=False, out_dir=OUT_DIR):
     long = pd.DataFrame({'market': MARKET, 'player_id': np.repeat(x.player_id.to_numpy(), len(K)), 'date': date,
                          'number': np.tile(K, len(x)).astype(float), 'model_prob': Q.ravel().round(6), 'base_prob': P.ravel()})
     long = long.merge(x[['player_id', 'team_id', 'game_id', 'st', 'bettable', 'd3pa', 'base_var', 'z']].rename(columns={'st': 'status'}), on='player_id')
-    long = long.assign(report_ts=pd.Timestamp(report_ts), model_version=params['name'], created_at=pd.Timestamp.now())
-    os.makedirs(out_dir, exist_ok=True)
+    long = long.assign(report_ts=pd.Timestamp(report_ts), model_version=params['name'] + (', run on the 05:30 report' if early else ''), created_at=pd.Timestamp.now())
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     long.to_parquet(f'{path}.tmp', index=False)
     os.replace(f'{path}.tmp', path)
     logger.info(f'{date}: {len(x)} players ({int(x.bettable.eq(True).sum())} bettable), report {report_ts:%H:%M} -> {path}')
@@ -141,5 +145,6 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--date')
     ap.add_argument('--overwrite', action='store_true')
+    ap.add_argument('--at', default='11:30', choices=['05:30', '11:30'])
     a = ap.parse_args()
-    run_shadow(a.date, a.overwrite)
+    run_shadow(a.date, a.overwrite, at=a.at)
