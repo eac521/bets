@@ -567,6 +567,7 @@ class etl(base):
 							'biggest_run': t.biggestScoringRun, 'biggest_run_allowed': o.biggestScoringRun,
 							'times_tied': t.timesTied}
 						row.update({'q{}_pts'.format(q): line.loc[tid, 'period{}Score'.format(q)] for q in range(1, 5)})
+						row.update({f"ot{p['period'] - 4}_pts": p['score'] for p in sm.get_dict()['boxScoreSummary']['homeTeam' if home else 'awayTeam']['periods'] if p['period'] > 4})
 						rows.append(row)
 					bxScore = pd.DataFrame(rows)
 					adv = BoxScoreAdvancedV3(gameid).get_data_frames()[1].filter(
