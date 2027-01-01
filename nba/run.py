@@ -160,6 +160,10 @@ def run_pipeline(model_name, run_date=None):
                 subprocess.run([sys.executable, '-m', 'nba.second_layer_shadow', '--at', '11:30' if late else '05:30'], timeout=300, check=True)
             except Exception:
                 logger.exception('Second-layer shadow failed')
+            try:  # own-3P% shadow, parquet only, built on the second-layer file just written; own process, as above
+                subprocess.run([sys.executable, '-m', 'nba.own_pct_shadow', '--at', '11:30' if late else '05:30'], timeout=120, check=True)
+            except Exception:
+                logger.exception('Own-3P% shadow failed')
         if model_name == 'threes' and late:
             try:  # base-model shadow (attempts residual, shot share), parquet only; own process, as above
                 subprocess.run([sys.executable, '-m', 'nba.base_shadow'], timeout=120, check=True)
