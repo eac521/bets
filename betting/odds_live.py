@@ -3,11 +3,13 @@ Scheduled live odds snapshots (threes, points, PRA main and alternate, first bas
 plus game lines h2h / spreads / totals on scheduled pulls; 10 books). After every pull, playerLines / teamLines are
 rebuilt for that date (nba/lines.py).
   open    first pull of the day, run by run_pipeline after the morning model run (skipped if today's open exists)
+  morning 10:00 ET, same time as the historical backfill's morning pull
   midday  14:00 ET, same time as the historical backfill's midday pull
   close   checked every 5 minutes; pulls each game once when its tip is 15-25 minutes away
 Manual pulls come from the app's Refresh Lines button (pull_sequence = manual).
 Files: nba/data/odds_live/{season}/{pull_sequence}/{date}_{HHMMSS}.parquet
 
+python -m betting.odds_live --pull morning
 python -m betting.odds_live --pull midday
 python -m betting.odds_live --pull close
 '''
@@ -66,22 +68,22 @@ def pull_close(od, lo=15, hi=25):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--pull', required=True, choices=['open', 'midday', 'close'])
+    parser.add_argument('--pull', required=True, choices=['open', 'morning', 'midday', 'close'])
     parser.add_argument('--force', action='store_true', help='pull open even if today already has one')
     args = parser.parse_args()
     od = funcs.odds()
     try:
         if args.pull == 'open':
             pull_open(od, args.force)
-        elif args.pull == 'midday':
+        elif args.pull in ('morning', 'midday'):
             for attempt in range(4):  # The Odds API has short 502 outages (Oct 31 lost its midday): retry for ~15 minutes
                 try:
-                    build_tables(od.pull_snapshot('midday', game_lines=True))
+                    build_tables(od.pull_snapshot(args.pull, game_lines=True))
                     break
                 except requests.exceptions.HTTPError:
                     if attempt == 3:
                         raise
-                    logger.warning('midday pull failed (attempt {}), retrying in 5 minutes'.format(attempt + 1))
+                    logger.warning('{} pull failed (attempt {}), retrying in 5 minutes'.format(args.pull, attempt + 1))
                     time.sleep(300)
         else:
             pull_close(od)
